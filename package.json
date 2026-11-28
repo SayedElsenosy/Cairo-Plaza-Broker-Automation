@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "test": "node --test",
-    "demo": "node src/demo.mjs"
+    "demo": "node src/demo.mjs",
+    "smoke:offer": "node scripts/smoke-offer.mjs"
   },
   "engines": {
     "node": ">=22"
