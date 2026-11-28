@@ -12,7 +12,7 @@ test('all floors use exact live plan terms; missing, ambiguous or substituted pl
 });
 test('production client applies floor policy to both reads and PDF, disregards old global plan selection',async()=>{
  const reads=[],pdfs=[];const client=createOfferClient({baseUrl:'https://offers.invalid',token:'x'.repeat(40),fetchImpl:async(url,init)=>{
- if(url.pathname.endsWith('/marketing')){const b=JSON.parse(init.body);return Response.json({ok:true,post:'كايرو بلازا، اختيارات تبدأ من احتياج عميلك. تفاصيل الوحدة: '+b.required.map(id=>b.facts.find(f=>f.id===id).hint+' {{'+id+'}}').join(' · ')+'\nابعتلنا النشاط والمساحة المطلوبة، ونكمل معاك التفاصيل.'});}
+ if(url.pathname.endsWith('/marketing')){const b=JSON.parse(init.body);return Response.json({ok:true,post:'كايرو بلازا، اختيارات تبدأ من احتياجك. تفاصيل الوحدة: '+b.required.map(id=>b.facts.find(f=>f.id===id).hint+' {{'+id+'}}').join(' · ')+'\nابعتلنا النشاط والمساحة المطلوبة، ونكمل معاك التفاصيل.'});}
  if(url.pathname.endsWith('/plans'))return Response.json({plans});
  if(url.pathname.endsWith('/inventory')){const id=url.searchParams.get('planId');reads.push(id);return Response.json({date,units:units(id)});}
  const body=JSON.parse(init.body);pdfs.push(body);return new Response('%PDF-1.7 test',{headers:{'content-type':'application/pdf','x-offer-snapshot-sha256':body.snapshotHash}});

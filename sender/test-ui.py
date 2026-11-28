@@ -6,7 +6,7 @@ state={'ok':True,'online':True,'linked':False,'qr':'data:image/png;base64,iVBORw
 for i in range(2,26):
  state['groups'].append({'id':str(i),'name':f'جروب تجريبي {i:02}','jid':f'{123456+i}@g.us','enabled':False,'permitted':False,'daily_time':'11:00:00','paused':True,'today_status':None,'test_status':None})
  state['directory'].append({'jid':f'{123456+i}@g.us','subject':f'جروب تجريبي {i:02}'})
-posts=[];errors=[];authorized=True
+posts=[];root_posts=[];errors=[];authorized=True
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True,channel='chrome')
  page=browser.new_page(viewport={'width':1280,'height':900})
@@ -22,6 +22,10 @@ with sync_playwright() as p:
     r.fulfill(json={'ok':True});return
    r.fulfill(json=state);return
   if path.startswith('/api/'):
+   if path=='/api/admin-dashboard' and r.request.method=='POST':
+    b=r.request.post_data_json;root_posts.append(b)
+    code='A' if sum(x['action']=='preview' for x in root_posts)==1 else 'B'
+    r.fulfill(json={'ok':True,'code':code,'floor':'first','date':'2026-11-28','post':'رسالة العميل للوحدة '+code,'pdf':'JVBERi0xLjc=','snapshotHash':'a'*64,'summaryHash':'b'*64,'messageDraft':{'template':'AI template '+code,'factsHash':'c'*64},'saved':b['action']=='prepare'});return
    if path=='/api/admin-dashboard':r.fulfill(json={'ok':True,'settings':{'payment_plan_id':'plan','daily_time':'11:00:00','generation_enabled':False},'plans':[{'id':'plan','name':'خطة اختبار'}],'verification':{'state':'passed'},'groups':state['groups'],'campaigns':[],'today':'2026-11-28'})
    else:r.fulfill(json={'database':'connected','state':'passed'})
    return
@@ -61,7 +65,7 @@ with sync_playwright() as p:
  assert '24 من 25' in page.locator('#sender-count').inner_text()
  page.locator('#sender-filter').select_option('all')
  page.get_by_role('link',name='لوحة التحكم',exact=True).click()
- assert page.locator('#overview').is_visible()
+ page.locator('#overview').wait_for(state='visible')
  assert page.locator('#schedule-status').inner_text()=='النشر التلقائي مفعل'
  page.screenshot(path=str(repo.parent/'glass-overview.png'),full_page=True,animations='disabled')
  page.get_by_role('link',name='الإعدادات',exact=True).click()
@@ -86,6 +90,17 @@ with sync_playwright() as p:
  page.get_by_role('tab',name='الربط والمزامنة',exact=True).focus()
  page.keyboard.press('ArrowLeft')
  assert page.get_by_role('tab',name='إعدادات الإرسال',exact=True).get_attribute('aria-selected')=='true'
+ page.get_by_role('link',name='الحملة اليومية',exact=True).click()
+ page.locator('#campaign').wait_for(state='visible')
+ page.locator('#refresh').click();page.get_by_text('رسالة العميل للوحدة A',exact=True).wait_for()
+ page.locator('#refresh').click();page.get_by_text('رسالة العميل للوحدة B',exact=True).wait_for()
+ assert root_posts[0]=={'action':'preview'}
+ assert root_posts[1]['avoid']=={'code':'A','floor':'first'}
+ page.locator('#prepare').click()
+ page.get_by_text('تم اعتماد الحملة — 2026-11-28 — B',exact=True).wait_for()
+ assert root_posts[2]['expectedUnit']=={'code':'B','floor':'first'}
+ assert root_posts[2]['expectedDraft']['template']=='AI template B'
+ assert page.locator('#post').inner_text()=='رسالة العميل للوحدة B'
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-panel').is_visible()
  assert not page.locator('#sender-qr').is_visible()

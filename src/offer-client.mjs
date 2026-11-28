@@ -16,14 +16,16 @@ export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
  const client={
   async plans(){const r=await call('/api/broker/v1/plans');const j=await r.json();if(!Array.isArray(j.plans)||!j.plans.every(p=>typeof p.id==='string'&&typeof p.name==='string'&&Number.isInteger(p.months)))throw Error('Invalid payment plans');return j.plans;},
   async inventory(date,planId){const params=new URLSearchParams({date});if(planId)params.set('planId',planId);const r=await call('/api/broker/v1/inventory?'+params);const j=await r.json();if(j.date!==date||!Array.isArray(j.units))throw Error('Invalid inventory envelope');return j.units;},
-  async message(date,catalog,correction){const r=await call('/api/broker/v1/marketing',{date,mode:'full',correction,facts:catalog.facts.filter(f=>f.id.startsWith('U')).map(f=>({id:f.id,text:f.id==='U0'?f.text:f.hint,hint:f.hint,placeholder:'{{'+f.id+'}}'})),required:catalog.required});const j=await r.json();if(j.ok!==true||typeof j.post!=='string')throw Error('Full AI message unavailable');return j.post;},
+  async message(date,catalog,correction){const r=await call('/api/broker/v1/marketing',{date,mode:'full',correction,facts:catalog.facts.filter(f=>f.id.startsWith('U')).map(f=>({id:f.id,text:f.id==='U0'?f.text.split(' في الدور ')[0]:f.hint,hint:f.hint,placeholder:'{{'+f.id+'}}'})),required:catalog.required});const j=await r.json();if(j.ok!==true||typeof j.post!=='string')throw Error('Full AI message unavailable');return j.post;},
   async pdf(c){const r=await call('/api/broker/v1/offer',{date:c.date,code:c.code,floor:c.floor,planId:c.snapshot.plan.id,snapshotHash:c.snapshotHash});return {snapshotHash:r.headers.get('x-offer-snapshot-sha256'),contentType:r.headers.get('content-type')?.split(';')[0],bytes:new Uint8Array(await r.arrayBuffer())};}
  };
  client.floorInventory=date=>floorInventory(client,date);return client;
 }
-export async function prepareDaily(client,{date=cairoDate(),history=[],planId,copy,draft}={}){
+export async function prepareDaily(client,{date=cairoDate(),history=[],planId,copy,draft,selection,exclude=[],randomIndex}={}){
  const inventory=()=>client.floorInventory?client.floorInventory(date):client.inventory(date,planId);
- const units=await inventory(),chosen=chooseUnit(units,history,date),c=createDailyCampaign(chosen,date,units,copy),generated=client.message?await fullMessage(client,chosen,date,units,draft):{},pdf=await client.pdf(c),fresh=await inventory();
+ const units=await inventory();
+ if(selection&&!units.some(u=>u.code===selection.code&&u.floor===selection.floor))throw Error('Selected unit unavailable');
+ const chosen=chooseUnit(selection?units.filter(u=>u.code===selection.code&&u.floor===selection.floor):units,history,date,{exclude,randomIndex}),c=createDailyCampaign(chosen,date,units,copy),generated=client.message?await fullMessage(client,chosen,date,units,draft):{},pdf=await client.pdf(c),fresh=await inventory();
  if(!client.floorInventory&&planId&&c.snapshot.plan.id!==planId)throw Error('Payment plan differs from selection');
  const matching=fresh.filter(u=>u.code===c.code&&u.floor===c.floor&&u.plan?.id===c.snapshot.plan.id);
  if(matching.length!==1)throw Error('Unit or payment plan no longer unique and available');

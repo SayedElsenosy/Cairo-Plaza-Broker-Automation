@@ -1,5 +1,5 @@
 import {planCaption} from './payment-policy.mjs';
-import {createHash} from 'node:crypto';
+import {createHash,randomInt} from 'node:crypto';
 import {marketingCopy} from './marketing-copy.mjs';
 const floors={basement:'البيزمنت | Basement',ground:'الأرضي | Ground Floor',first:'الأول | First Floor',second:'الثاني | Second Floor',third:'الثالث | Third Floor',fourth:'الرابع | Fourth Floor',fifth:'الخامس | Fifth Floor',sixth:'السادس | Sixth Floor'};
 const types={shop:'محل تجاري',showroom:'معرض | Showroom',office:'مكتب إداري',restaurant:'مطعم / كافيه',clinic:'عيادة طبية'};
@@ -18,15 +18,18 @@ export function snapshot(u){
  if(outdoor&&(!pos(u.outdoorArea)||!int(u.outdoorPricePerMeterMinor)))throw Error('Incomplete outdoor pricing');
  return {project:u.project,code:u.code,revision:u.revision,floor:u.floor,type:u.type,area:u.area,pricePerMeterMinor:u.pricePerMeterMinor,totalMinor:u.totalMinor,outdoorArea:u.outdoorArea??null,outdoorPricePerMeterMinor:u.outdoorPricePerMeterMinor??null,plan:{id:p.id,payments:p.payments.map(x=>({kind:x.kind,amountMinor:x.amountMinor,dueDate:x.dueDate}))}};
 }
-export function chooseUnit(units,history=[],date){
+export function chooseUnit(units,history=[],date,{exclude=[],randomIndex=randomInt}={}){
  if(!validDate(date))throw Error('Cairo date required');
  const valid=units.flatMap(u=>{try{return [{raw:u,s:snapshot(u)}]}catch{return []}});
  if(!valid.length)throw Error('No verified available units');
- const recent=history.filter(h=>h.date<=date&&Date.parse(date)-Date.parse(h.date)<30*86400000);
- const last=s=>history.filter(h=>h.code===s.code&&h.floor===s.floor&&h.date<=date).map(h=>h.date).sort().at(-1)??'';
- const freq=s=>recent.filter(h=>h.floor===s.floor).length;
- valid.sort((a,b)=>last(a.s).localeCompare(last(b.s))||freq(a.s)-freq(b.s)||digest([date,a.s.floor,a.s.code]).localeCompare(digest([date,b.s.floor,b.s.code])));
- return valid[0].raw;
+ const key=u=>JSON.stringify([u.floor,String(u.code).normalize('NFKC').trim().toUpperCase()]);
+ const recent=new Set(history.filter(h=>h.date<=date&&Date.parse(date)-Date.parse(h.date)<30*86400000).map(key));
+ const avoid=new Set(exclude.map(key));
+ const candidates=valid.filter(u=>!recent.has(key(u.s))&&!avoid.has(key(u.s)));
+ if(!candidates.length)throw Error('No non-repeated available units');
+ const index=randomIndex(candidates.length);
+ if(!Number.isInteger(index)||index<0||index>=candidates.length)throw Error('Invalid random selection');
+ return candidates[index].raw;
 }
 export function createCampaign(unit,date){
  if(!validDate(date))throw Error('Cairo date required');

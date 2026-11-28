@@ -1,7 +1,7 @@
 import test from 'node:test';import assert from 'node:assert/strict';
 import {messageFacts,renderMessage,fullMessage} from '../src/ai-message.mjs';import {fixture,demoUnits} from '../src/fixture.mjs';
 const date='2026-11-28',catalog=messageFacts(fixture,date,demoUnits);
-const template='🏢 كايرو بلازا — ابدأ من احتياج عميلك\n\nاختيار عملي تعرضه بشكل واضح، ودي تفاصيله: '+catalog.required.map(id=>catalog.facts.find(f=>f.id===id).hint+' {{'+id+'}}').join(' · ')+'\n\nخلّي الخطوة الجاية اختيار النشاط والمساحة اللي يناسبوه. ابعتلنا طلبه ونكمل معاك التفاصيل.';
+const template='🏢 كايرو بلازا — ابدأ من احتياجك\n\nاختيار عملي تعرضه بشكل واضح، ودي تفاصيله: '+catalog.required.map(id=>catalog.facts.find(f=>f.id===id).hint+' {{'+id+'}}').join(' · ')+'\n\nخلّي الخطوة الجاية اختيار النشاط والمساحة اللي يناسبك. ابعتلنا طلبك ونكمل معاك التفاصيل.';
 test('AI writes the complete message and chooses the order; only verified facts are substituted',async()=>{
  const c=await fullMessage({message:async()=>template},fixture,date,demoUnits);assert.ok(c.post.startsWith('🏢 كايرو بلازا — ابدأ'));assert.match(c.post,/4,020,000/);assert.equal(c.messageEngine,'cloudflare_ai');assert.ok(!c.post.includes('اختيارات المساحات والأسعار حسب النشاط'));assert.ok(!c.post.includes('فرصة تعرضها على عميلك'));
  const reversed=template.replace(catalog.required.map(id=>catalog.facts.find(f=>f.id===id).hint+' {{'+id+'}}').join(' · '),[...catalog.required].reverse().map(id=>catalog.facts.find(f=>f.id===id).hint+' {{'+id+'}}').join(' · '));assert.notEqual(renderMessage(reversed,catalog),c.post);
@@ -20,3 +20,11 @@ test('total and deposit values cannot be swapped under misleading labels',()=>{c
 test('invalid full copy is repaired with validation feedback, never rendered as a stale template',async()=>{
  let calls=0;const c=await fullMessage({message:async(d,f,correction)=>{calls++;if(calls===1)return template+' في التجمع';assert.ok(correction.feedback);return template;}},fixture,date,demoUnits);assert.equal(calls,2);assert.ok(!c.post.includes('التجمع'));
 });
+
+test('messages addressing brokers instead of the buyer are rejected',()=>{
+ for(const phrase of ['لو عميلك بيدور','اعرضها على عملائك','فرصة لعملاء حضرتك','رسالة لشركائنا من البروكر'])assert.throws(()=>renderMessage(template+phrase,catalog));
+});
+
+test('repeating a unit type immediately beside its fact slot is rejected',()=>assert.throws(()=>renderMessage(template.replace('{{U0}}','عيادتك {{U0}}'),catalog)));
+
+test('the project name may repeat naturally without allowing duplicate financial claims',()=>{assert.ok(renderMessage(template+' {{U2}}',catalog).includes('كايرو بلازا'));const total=catalog.facts.find(f=>f.hint==='إجمالي سعر الوحدة').id;assert.throws(()=>renderMessage(template+' {{'+total+'}}',catalog));});
