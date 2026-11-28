@@ -40,3 +40,33 @@ export function verifyOffer(campaign,offer,current){
  if(digest(snapshot(current))!==campaign.snapshotHash||offer?.snapshotHash!==campaign.snapshotHash||offer.contentType!=='application/pdf'||!(offer.bytes instanceof Uint8Array)||!Buffer.from(offer.bytes).subarray(0,5).equals(Buffer.from('%PDF-')))throw Error('Offer or current inventory differs from campaign; regenerate');
  return {post:campaign.post,pdf:offer.bytes};
 }
+
+const plural={shop:'محلات تجارية',showroom:'معارض | Showrooms',office:'مكاتب إدارية',restaurant:'مطاعم وكافيهات',clinic:'عيادات طبية'};
+const range=(values,format)=>{const lo=Math.min(...values),hi=Math.max(...values);return lo===hi?format(lo):'من '+fmt.format(format===money?lo/100:lo)+' إلى '+format(hi);};
+export function inventorySummary(units){
+ const valid=units.flatMap(u=>{try{return [snapshot(u)]}catch{return []}});
+ if(!valid.length)throw Error('No verified available inventory');
+ const keys=new Set();
+ for(const s of valid){const key=JSON.stringify([s.floor,s.code.normalize('NFKC').trim().toUpperCase()]);if(keys.has(key))throw Error('Ambiguous inventory identity');keys.add(key);}
+ const lines=[];
+ for(const [floor,label] of Object.entries(floors)){
+  const rows=valid.filter(s=>s.floor===floor);if(!rows.length)continue;
+  lines.push('🔶 الدور '+label);
+  for(const [type,title] of Object.entries(plural)){
+   const group=rows.filter(s=>s.type===type);if(!group.length)continue;
+   const indoor=group.filter(s=>!s.outdoorArea),outdoor=group.filter(s=>s.outdoorArea);
+   lines.push('▪️ '+title);
+   if(indoor.length)lines.push('- المساحات: '+range(indoor.map(s=>s.area),area)+'.','- سعر المتر: '+range(indoor.map(s=>s.pricePerMeterMinor),money)+'.');
+   if(outdoor.length)lines.push('- المساحات الداخلية: '+range(outdoor.map(s=>s.area),area)+'.','- المساحات الخارجية: '+range(outdoor.map(s=>s.outdoorArea),area)+'.','- سعر المتر الداخلي: '+range(outdoor.map(s=>s.pricePerMeterMinor),money)+'.','- سعر المتر الخارجي: '+range(outdoor.map(s=>s.outdoorPricePerMeterMinor),money)+'.');
+  }
+  lines.push('');
+ }
+ return lines.join('\n').trim();
+}
+export function createDailyCampaign(unit,date,units){
+ const c=createCampaign(unit,date),summary=inventorySummary(units);
+ const unitTitle='🔶 وحدة اليوم | تفاصيل الأوفر المرفق';
+ const details=c.post.slice(c.post.indexOf('🔶 الدور '));
+ return {...c,summaryHash:digest(summary),post:['🏢 CAIRO PLAZA | كايرو بلازا','',intros[Math.floor(Date.parse(date)/86400000)%intros.length],'ملخص الوحدات المتاحة حسب بيانات المشروع.','',summary,'',unitTitle,details].join('\n')};
+}
+export function verifySummary(campaign,units){if(digest(inventorySummary(units))!==campaign.summaryHash)throw Error('Inventory summary changed; regenerate');}

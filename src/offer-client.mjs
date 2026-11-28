@@ -1,4 +1,4 @@
-import {createCampaign,chooseUnit,verifyOffer} from './campaign.mjs';
+import {createDailyCampaign,chooseUnit,verifyOffer,verifySummary} from './campaign.mjs';
 export function cairoDate(now=new Date()){
  const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
  const v=k=>p.find(x=>x.type===k).value;return v('year')+'-'+v('month')+'-'+v('day');
@@ -17,8 +17,9 @@ export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
  };
 }
 export async function prepareDaily(client,{date=cairoDate(),history=[]}={}){
- const units=await client.inventory(date),chosen=chooseUnit(units,history,date),c=createCampaign(chosen,date),pdf=await client.pdf(c),fresh=await client.inventory(date);
+ const units=await client.inventory(date),chosen=chooseUnit(units,history,date),c=createDailyCampaign(chosen,date,units),pdf=await client.pdf(c),fresh=await client.inventory(date);
  const matching=fresh.filter(u=>u.code===c.code&&u.floor===c.floor&&u.plan?.id===c.snapshot.plan.id);
  if(matching.length!==1)throw Error('Unit or payment plan no longer unique and available');
+ verifySummary(c,fresh);
  return {...c,...verifyOffer(c,pdf,matching[0])};
 }

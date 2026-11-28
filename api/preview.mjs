@@ -1,2 +1,2 @@
-import {createCampaign} from '../src/campaign.mjs';import {fixture} from '../src/fixture.mjs';import {cairoDate} from '../src/offer-client.mjs';
-export default function handler(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='GET')return res.status(405).json({error:'Method not allowed'});const date=cairoDate();const c=createCampaign(fixture,date);return res.status(200).json({mode:'demo',date,post:c.post,code:c.code});}
+import {createDailyCampaign} from '../src/campaign.mjs';import {fixture,demoUnits} from '../src/fixture.mjs';import {cairoDate} from '../src/offer-client.mjs';
+export default function handler(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='GET')return res.status(405).json({error:'Method not allowed'});const date=cairoDate();const c=createDailyCampaign(fixture,date,demoUnits);return res.status(200).json({mode:'demo',date,post:c.post,code:c.code});}
