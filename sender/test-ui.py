@@ -3,6 +3,9 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 repo=Path(__file__).resolve().parents[1]
 state={'ok':True,'online':True,'linked':False,'qr':'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9sAAAAASUVORK5CYII=','detail':'scan_qr','settings':{'auto_enabled':False,'manual_enabled':False,'gap_min':10,'gap_max':15,'daily_limit':50},'directory':[{'jid':'123456@g.us','subject':'جروب اختبار'}],'groups':[{'id':'1','name':'بروكر','jid':'123456@g.us','enabled':True,'permitted':True,'daily_time':'11:00:00','paused':False,'today_status':None,'test_status':None}]}
+for i in range(2,26):
+ state['groups'].append({'id':str(i),'name':f'جروب تجريبي {i:02}','jid':f'{123456+i}@g.us','enabled':False,'permitted':False,'daily_time':'11:00:00','paused':True,'today_status':None,'test_status':None})
+ state['directory'].append({'jid':f'{123456+i}@g.us','subject':f'جروب تجريبي {i:02}'})
 posts=[];errors=[];authorized=True
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True,channel='chrome')
@@ -27,20 +30,45 @@ with sync_playwright() as p:
  page.route('https://sender-test.invalid/**',route)
  page.goto('https://sender-test.invalid/');page.wait_for_load_state('networkidle')
  assert page.locator('#sender-panel').is_visible()
- assert page.locator('#sender-qr').is_visible()
- assert not page.locator('#sender-auto').is_checked()
+ assert page.locator('#sender-groups > details').count()==12
+ assert 'صفحة 1 من 3' in page.locator('#sender-page').inner_text()
+ page.locator('#sender-next').click()
+ assert 'صفحة 2 من 3' in page.locator('#sender-page').inner_text()
+ page.locator('#sender-search').fill('بروكر')
+ assert page.locator('#sender-groups > details').count()==1
+ page.locator('#sender-groups summary').click()
  assert page.get_by_role('button',name='إرسال اختبار فعلي').is_disabled()
+ page.get_by_label('موعد بروكر',exact=True).fill('13:45')
+ page.locator('#sender-search').fill('جروب تجريبي 25')
+ assert page.locator('#sender-groups > details').count()==1
+ page.locator('#sender-search').fill('بروكر')
+ assert page.get_by_label('موعد بروكر',exact=True).input_value()=='13:45'
+ page.get_by_role('tab',name='الربط والمزامنة',exact=True).click()
+ assert page.locator('#sender-qr').is_visible()
+ page.get_by_role('tab',name='إعدادات الإرسال',exact=True).click()
+ assert not page.locator('#sender-auto').is_checked()
  page.locator('#sender-auto').check();page.locator('#sender-manual').check();page.locator('#sender-save').click()
  page.get_by_text('تم حفظ إعدادات الإرسال',exact=True).wait_for()
  assert posts[-1]['auto'] is True and posts[-1]['manual'] is True
  state['linked']=True;state['qr']=None
  page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-qr').is_visible()
+ page.locator('#sender-search').fill('بروكر');page.locator('#sender-groups summary').click()
  page.get_by_role('button',name='إرسال اختبار فعلي').click()
  assert posts[-1]=={'action':'test','groupId':'1'}
+ page.locator('#sender-search').fill('');page.locator('#sender-filter').select_option('paused')
+ assert '24 من 25' in page.locator('#sender-count').inner_text()
+ page.locator('#sender-filter').select_option('all')
+ page.evaluate('window.scrollTo(0,0)')
+ page.screenshot(path=str(repo.parent/'organized-desktop.png'),full_page=True)
+ page.set_viewport_size({'width':390,'height':844})
+ page.screenshot(path=str(repo.parent/'organized-mobile.png'),full_page=True)
+ assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+ page.screenshot(path=str(repo.parent/'organized-mobile.png'),full_page=True)
+ assert len(posts)==2,posts
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-panel').is_visible()
  assert not page.locator('#sender-qr').is_visible()
  assert not errors,errors
  browser.close()
-print('PASS: QR visibility, default-off switches, explicit settings and test request, linked state, unauthorized redaction, no JS errors (mock API)')
+print('PASS: tabs, 25-group pagination/search/filter, drafts preserved, explicit settings/test requests, QR, authorization and mobile width; no unintended requests or JS errors')
