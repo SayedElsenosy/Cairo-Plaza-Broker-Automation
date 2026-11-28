@@ -22,14 +22,15 @@ with sync_playwright() as p:
     r.fulfill(json={'ok':True});return
    r.fulfill(json=state);return
   if path.startswith('/api/'):
-   if path=='/api/admin-dashboard':r.fulfill(status=401,json={'ok':False})
+   if path=='/api/admin-dashboard':r.fulfill(json={'ok':True,'settings':{'payment_plan_id':'plan','daily_time':'11:00:00','generation_enabled':False},'plans':[{'id':'plan','name':'خطة اختبار'}],'verification':{'state':'passed'},'groups':state['groups'],'campaigns':[],'today':'2026-11-28'})
    else:r.fulfill(json={'database':'connected','state':'passed'})
    return
   file=repo/'public'/('index.html' if path=='/' else path.lstrip('/'))
   r.fulfill(body=file.read_bytes(),content_type='text/html; charset=utf-8' if file.suffix=='.html' else 'application/javascript; charset=utf-8' if file.suffix=='.js' else 'text/css; charset=utf-8')
  page.route('https://sender-test.invalid/**',route)
- page.goto('https://sender-test.invalid/');page.wait_for_load_state('networkidle')
+ page.goto('https://sender-test.invalid/#groups');page.wait_for_load_state('networkidle')
  assert page.locator('#sender-panel').is_visible()
+ assert page.locator('#group-count').inner_text()=='25'
  assert page.locator('#sender-groups > details').count()==12
  assert 'صفحة 1 من 3' in page.locator('#sender-page').inner_text()
  page.locator('#sender-next').click()
@@ -59,13 +60,25 @@ with sync_playwright() as p:
  page.locator('#sender-search').fill('');page.locator('#sender-filter').select_option('paused')
  assert '24 من 25' in page.locator('#sender-count').inner_text()
  page.locator('#sender-filter').select_option('all')
+ page.get_by_role('link',name='لوحة التحكم',exact=True).click()
+ assert page.locator('#overview').is_visible()
+ page.screenshot(path=str(repo.parent/'glass-overview.png'),full_page=True,animations='disabled')
+ page.get_by_role('link',name='الجروبات',exact=True).click()
+ assert page.locator('#sender-group-view').is_visible()
  page.evaluate('window.scrollTo(0,0)')
- page.screenshot(path=str(repo.parent/'organized-desktop.png'),full_page=True)
+ page.screenshot(path=str(repo.parent/'glass-desktop.png'),full_page=True,animations='disabled')
  page.set_viewport_size({'width':390,'height':844})
- page.screenshot(path=str(repo.parent/'organized-mobile.png'),full_page=True)
+ page.screenshot(path=str(repo.parent/'glass-mobile.png'),full_page=True,animations='disabled')
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
- page.screenshot(path=str(repo.parent/'organized-mobile.png'),full_page=True)
+ page.screenshot(path=str(repo.parent/'glass-mobile.png'),full_page=True,animations='disabled')
  assert len(posts)==2,posts
+ assert page.locator('#group-count').inner_text()=='25'
+ page.goto('https://sender-test.invalid/#sender-panel')
+ page.locator('#sender-connection-view').wait_for(state='visible')
+ assert page.get_by_role('link',name='ربط الواتساب',exact=True).get_attribute('aria-current')=='page'
+ page.get_by_role('tab',name='الربط والمزامنة',exact=True).focus()
+ page.keyboard.press('ArrowLeft')
+ assert page.get_by_role('tab',name='إعدادات الإرسال',exact=True).get_attribute('aria-selected')=='true'
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-panel').is_visible()
  assert not page.locator('#sender-qr').is_visible()
