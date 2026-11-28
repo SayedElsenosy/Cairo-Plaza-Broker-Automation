@@ -7,13 +7,13 @@ export function jobAuthorized(header,secret){
  const a=Buffer.from(header),b=Buffer.from('Bearer '+secret);
  return a.length===b.length&&timingSafeEqual(a,b);
 }
-export async function runPrepareJob({sql=database(),env=process.env,now=new Date(),clientFactory=createOfferClient,prepare=prepareDaily,history=recentHistory,save=savePrepared}={}){
+export async function runPrepareJob({sql=database(),env=process.env,now=new Date(),oidcToken,clientFactory=createOfferClient,prepare=prepareDaily,history=recentHistory,save=savePrepared}={}){
  const date=cairoDate(now);
  const [settings]=await sql`SELECT generation_enabled FROM campaign_settings WHERE id=1`;
  if(!settings?.generation_enabled)return {status:'disabled',date};
  const exists=await sql`SELECT 1 FROM campaigns WHERE campaign_date=${date}::date`;
  if(exists.length)return {status:'already_prepared',date};
- const client=clientFactory({baseUrl:env.OFFER_API_BASE_URL,token:env.OFFER_API_TOKEN});
+ const client=clientFactory({baseUrl:env.OFFER_API_BASE_URL,token:oidcToken??env.OFFER_API_TOKEN});
  const campaign=await prepare(client,{date,history:await history(sql)});
  if(campaign.date!==date||!campaign.pdf)throw Error('Invalid prepared campaign');
  const result=await save(campaign,sql);
