@@ -1,0 +1,2 @@
+import {checkDatabase} from '../src/db.mjs';
+export default async function handler(req,res){res.setHeader('Cache-Control','no-store');if(req.method!=='GET')return res.status(405).json({ok:false});try{const connected=await checkDatabase();return res.status(connected?200:503).json({ok:connected,database:connected?'connected':'unavailable',mode:'demo',delivery:'disabled'});}catch{return res.status(503).json({ok:false,database:'unavailable',mode:'demo',delivery:'disabled'});}}
