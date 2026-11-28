@@ -42,14 +42,14 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
    if(settings.auto_enabled)await sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid)
     SELECT g.id,${date}::date,'auto',g.provider_group_id FROM broker_groups g
     JOIN broker_group_schedule_drafts s ON s.group_id=g.id
-    JOIN whatsapp_group_directory d ON d.jid=g.provider_group_id AND d.active
-    WHERE g.enabled AND g.permission_verified_at IS NOT NULL AND NOT s.paused AND s.daily_time<=${clock}::time
+    JOIN whatsapp_group_directory d ON d.jid=g.provider_group_id AND d.active CROSS JOIN campaign_settings c
+    WHERE c.id=1 AND g.enabled AND g.permission_verified_at IS NOT NULL AND NOT s.paused AND c.daily_time<=${clock}::time
     ON CONFLICT(group_id,campaign_date) WHERE kind='auto' DO NOTHING`;
    const [job]=await sql`SELECT j.*,j.campaign_date::text FROM wa_jobs j JOIN broker_groups g ON g.id=j.group_id
-    LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id CROSS JOIN wa_sender_settings w CROSS JOIN wa_link_state r
-    WHERE w.id=1 AND r.id=1 AND j.campaign_date=${date}::date AND j.status IN ('pending','retry') AND j.retry_at<=now()
+    LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id CROSS JOIN wa_sender_settings w CROSS JOIN wa_link_state r CROSS JOIN campaign_settings c
+    WHERE w.id=1 AND r.id=1 AND c.id=1 AND j.campaign_date=${date}::date AND j.status IN ('pending','retry') AND j.retry_at<=now()
     AND r.next_send_at<=now() AND g.enabled AND g.provider_group_id=j.jid AND g.permission_verified_at IS NOT NULL
-    AND ((j.kind='test' AND w.manual_enabled) OR (j.kind='auto' AND w.auto_enabled AND s.paused=false AND s.daily_time<=${clock}::time))
+    AND ((j.kind='test' AND w.manual_enabled) OR (j.kind='auto' AND w.auto_enabled AND s.paused=false AND c.daily_time<=${clock}::time))
     ORDER BY j.retry_at,j.id LIMIT 1`;
    if(!job)return;
    await sql`UPDATE wa_jobs SET status='preparing',updated_at=now() WHERE id=${job.id}`;
@@ -61,11 +61,11 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
      return restore(client(),saved,date);
     },
     reserve:()=>sql.transaction(async db=>{
-     const [s]=await db`SELECT * FROM wa_sender_settings WHERE id=1 FOR UPDATE`;
-     const [g]=await db`SELECT g.*,s.paused,s.daily_time::text FROM broker_groups g LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id WHERE g.id=${job.group_id}`;
+     const [s]=await db`SELECT w.*,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1 FOR UPDATE OF w`;
+     const [g]=await db`SELECT g.*,s.paused FROM broker_groups g LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id WHERE g.id=${job.group_id}`;
      const [runtime]=await db`SELECT next_send_at FROM wa_link_state WHERE id=1`;
      const [count]=await db`SELECT count(*)::int AS n FROM wa_attempts WHERE campaign_date=${date}::date AND network_started`;
-     if(!g||!allowed(s,g,job,now())||!wa.isLinked()||new Date(runtime.next_send_at)>now()||count.n>=s.daily_limit||(job.kind==='auto'&&g.daily_time.slice(0,5)>cairoTime(now()))){await db`UPDATE wa_jobs SET status='pending',updated_at=now() WHERE id=${job.id}`;return null;}
+     if(!g||!allowed(s,g,job,now())||!wa.isLinked()||new Date(runtime.next_send_at)>now()||count.n>=s.daily_limit||(job.kind==='auto'&&s.daily_time.slice(0,5)>cairoTime(now()))){await db`UPDATE wa_jobs SET status='pending',updated_at=now() WHERE id=${job.id}`;return null;}
      const messageId=randomBytes(16).toString('hex').toUpperCase(),gap=gapMs(s,random);
      const [attempt]=await db`INSERT INTO wa_attempts(job_id,campaign_date,status,network_started,message_id) VALUES(${job.id},${date}::date,'sending',true,${messageId}) RETURNING id`;
      await db`UPDATE wa_jobs SET status='sending',message_id=${messageId},attempts=attempts+1,error=NULL,updated_at=now() WHERE id=${job.id}`;

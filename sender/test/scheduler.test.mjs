@@ -68,7 +68,7 @@ test('migration twice, defaults disabled, tests obey switch, durable cap and pac
 });
 test('auto catches up same day, uses restore before each send, stale offers never sent, retry after 30 min',async()=>{
  const f=await fixture();try{
- const date=cairoDate();await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;
+ const date=cairoDate();await f.sql`UPDATE campaign_settings SET daily_time='00:00'`;await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;
  await f.sql`UPDATE wa_sender_settings SET auto_enabled=true WHERE id=1`;
  f.wa.assertGroup=async()=>{throw Error('stale')};await f.scheduler.tick();assert.equal(f.counts().sends,0);
  const [j]=await f.sql`SELECT status,retry_at FROM wa_jobs`;assert.equal(j.status,'retry');assert.ok(new Date(j.retry_at)-Date.now()>29*60000);
@@ -108,7 +108,7 @@ test('sender dashboard checks auth/origin, validates settings, binds permissions
  assert.equal((await call({action:'settings',auto:false,manual:true,min:15,max:10,limit:2})).statusCode,400);
  assert.equal((await call({action:'settings',auto:false,manual:true,min:10,max:15,limit:2})).statusCode,200);
  assert.equal((await call({action:'group',groupId:'1',jid:'123456@g.us',time:'12:00',paused:false,enabled:true,permitted:false})).statusCode,400);
- assert.equal((await call({action:'group',groupId:'1',jid:'123456@g.us',time:'12:00',paused:false,enabled:true,permitted:true})).statusCode,200);
+ assert.equal((await call({action:'group',groupId:'1',jid:'123456@g.us',paused:false,enabled:true,permitted:true})).statusCode,200);
  assert.equal((await call({action:'test',groupId:'1'})).statusCode,200);assert.equal((await call({action:'test',groupId:'1'})).statusCode,409);
  await f.sql`UPDATE wa_link_state SET linked=true,heartbeat_at=now()-interval '2 minutes',qr_data_url='data:image/png;base64,private',qr_expires_at=now()+interval '1 minute'`;
  const state=response();await h({method:'GET',headers},state);assert.equal(state.data.linked,false);assert.equal(state.data.qr,null);assert.ok(!JSON.stringify(state.data).includes('wa_auth_state'));
@@ -122,5 +122,32 @@ test('directory import maps every group, handles duplicate names, repeats safely
  const rows=await f.sql`SELECT g.enabled,g.permission_verified_at,s.paused FROM broker_groups g JOIN broker_group_schedule_drafts s ON s.group_id=g.id WHERE g.provider_group_id<>'123456@g.us'`;
  assert.equal(rows.length,2);for(const r of rows){assert.equal(r.enabled,false);assert.equal(r.permission_verified_at,null);assert.equal(r.paused,true);}
  assert.equal((await f.sql`SELECT count(*)::int AS n FROM wa_jobs`)[0].n,0);
+ }finally{await f.db.close();}
+});
+
+
+test('one campaign start gates every group, ignores legacy times and rechecks time before network send',async()=>{
+ const f=await fixture();try{
+ const at=new Date('2026-11-28T10:00:00Z'),date=cairoDate(at);
+ await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;
+ await f.sql`UPDATE wa_sender_settings SET auto_enabled=true`;
+ await f.sql`UPDATE campaign_settings SET daily_time='12:01'`;
+ await f.sql`UPDATE broker_group_schedule_drafts SET daily_time='00:00'`;
+ const scheduler=createScheduler({sql:f.sql,wa:f.wa,env:{},...f.pipeline,now:()=>at});
+ await scheduler.tick();assert.equal(f.counts().sends,0);assert.equal((await f.sql`SELECT count(*)::int n FROM wa_jobs`)[0].n,0);
+ await f.sql`UPDATE campaign_settings SET daily_time='12:00'`;
+ await f.sql`UPDATE wa_link_state SET next_send_at=now()-interval '1 day'`;
+ await f.sql`UPDATE broker_group_schedule_drafts SET daily_time='23:59'`;
+ await f.sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('second','234567@g.us',now(),true)`;
+ await f.sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(2,'00:01',false)`;
+ await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('234567@g.us','second')`;
+ await scheduler.tick();assert.equal(f.counts().sends,1);assert.equal(f.counts().restores,1);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM wa_jobs`)[0].n,2);
+ await scheduler.tick();assert.equal(f.counts().sends,1);
+ // Move the common start while live preflight is running: do not send.
+ await f.sql`UPDATE wa_link_state SET next_send_at=now()-interval '1 day'`;
+ f.wa.assertGroup=async()=>{await f.sql`UPDATE campaign_settings SET daily_time='23:59'`;};
+ await scheduler.tick();assert.equal(f.counts().sends,1);
+ assert.equal((await f.sql`SELECT status FROM wa_jobs WHERE group_id=2`)[0].status,'pending');
  }finally{await f.db.close();}
 });

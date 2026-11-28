@@ -1,7 +1,7 @@
 import {admin,privateHeaders,safeOrigin} from '../src/admin.mjs';
 import {database} from '../src/db.mjs';
 import {cairoDate} from '../src/offer-client.mjs';
-import {validId,validJid,validTime,validSettings} from '../src/sender-settings.mjs';
+import {validId,validJid,validSettings} from '../src/sender-settings.mjs';
 import {importDirectory} from '../src/import-groups.mjs';
 export function createSenderDashboard({dbFactory=database,authorize=admin}={}){return async function handler(req,res){
  privateHeaders(res);
@@ -10,12 +10,12 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
   if(req.method==='POST'&&!safeOrigin(req))return res.status(403).json({ok:false});
   const sql=dbFactory();if(!await authorize(req,sql))return res.status(401).json({ok:false});
   if(req.method==='GET'){
-   const [settings]=await sql`SELECT auto_enabled,manual_enabled,gap_min,gap_max,daily_limit FROM wa_sender_settings WHERE id=1`;
+   const [settings]=await sql`SELECT w.auto_enabled,w.manual_enabled,w.gap_min,w.gap_max,w.daily_limit,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1`;
    const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at FROM wa_link_state WHERE id=1`;
    const online=Boolean(wa?.heartbeat_at&&Date.now()-new Date(wa.heartbeat_at).getTime()<60000);
    const directory=await sql`SELECT jid,subject,updated_at FROM whatsapp_group_directory WHERE active ORDER BY subject`;
    const [sync]=await sql`SELECT count(*) FILTER(WHERE done_at IS NULL)::int AS pending,max(done_at) AS last_completed FROM wa_commands`;
-   const groups=await sql`SELECT g.id::text,g.name,g.enabled,g.provider_group_id AS jid,g.permission_verified_at IS NOT NULL AS permitted,s.daily_time::text,s.paused,
+   const groups=await sql`SELECT g.id::text,g.name,g.enabled,g.provider_group_id AS jid,g.permission_verified_at IS NOT NULL AS permitted,s.paused,
     (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.campaign_date=${cairoDate()}::date AND j.kind='auto' ORDER BY id DESC LIMIT 1) AS today_status,
     (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.kind='test' ORDER BY id DESC LIMIT 1) AS test_status
     FROM broker_groups g LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id ORDER BY g.name LIMIT 500`;
@@ -33,7 +33,7 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
    return res.status(200).json({ok:true});
   }
   if(b.action==='group'){
-   if(!validId(b.groupId)||!validTime(b.time)||typeof b.paused!=='boolean'||typeof b.enabled!=='boolean'||typeof b.permitted!=='boolean'||(b.jid!==null&&!validJid(b.jid))||b.enabled&&(!b.jid||!b.permitted))return res.status(400).json({ok:false,status:'invalid_group'});
+   if(!validId(b.groupId)||typeof b.paused!=='boolean'||typeof b.enabled!=='boolean'||typeof b.permitted!=='boolean'||(b.jid!==null&&!validJid(b.jid))||b.enabled&&(!b.jid||!b.permitted))return res.status(400).json({ok:false,status:'invalid_group'});
    // A single SQL statement makes the mapping, permission, and schedule atomic.
    const rows=await sql`WITH changed AS (
     UPDATE broker_groups SET provider_group_id=${b.jid},permission_verified_at=CASE WHEN ${b.permitted} AND ${b.jid}::text IS NOT NULL THEN COALESCE(permission_verified_at,now()) ELSE NULL END,enabled=${b.enabled}
@@ -41,7 +41,7 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
     remapped AS (UPDATE wa_jobs j SET jid=${b.jid},updated_at=now() FROM changed c
      WHERE j.group_id=c.id AND ${b.jid}::text IS NOT NULL AND j.status IN ('pending','retry')
      AND NOT EXISTS(SELECT 1 FROM wa_attempts a WHERE a.job_id=j.id AND a.network_started) RETURNING j.id)
-    INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) SELECT id,${b.time}::time,${b.paused} FROM changed ON CONFLICT(group_id) DO UPDATE SET daily_time=EXCLUDED.daily_time,paused=EXCLUDED.paused,updated_at=now() RETURNING group_id`;
+    INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) SELECT id,'00:00'::time,${b.paused} FROM changed ON CONFLICT(group_id) DO UPDATE SET paused=EXCLUDED.paused,updated_at=now() RETURNING group_id`;
    return res.status(rows.length?200:400).json({ok:rows.length===1});
   }
   if(b.action==='test'){

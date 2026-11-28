@@ -20,22 +20,22 @@
   $('groups').replaceChildren();
   if(!groups.length){const empty=element('div','empty-state');empty.append(element('strong','',data.groups.length?'لا توجد نتائج مطابقة':'لا توجد جروبات في الدليل بعد'),element('span','',data.groups.length?'جرّب اسمًا آخر أو غيّر الفلتر.':'افتح تبويب الربط والمزامنة لاستيراد جروبات حسابك.'));$('groups').append(empty);return;}
   for(const g of groups.slice((page-1)*pageSize,page*pageSize)){
-   const draft=drafts.get(g.id)||{jid:g.jid||null,time:g.daily_time?.slice(0,5)||'11:00',paused:g.paused??true,enabled:g.enabled,permitted:g.permitted};
+   const draft=drafts.get(g.id)||{jid:g.jid||null,paused:g.paused??true,enabled:g.enabled,permitted:g.permitted};
    const row=element('details','group-row');row.dataset.groupId=g.id;row.open=opened.has(g.id);row.addEventListener('toggle',()=>{if(row.open)opened.add(g.id);else opened.delete(g.id);});
    const summary=element('summary'),name=element('div');name.append(element('strong','group-name',g.name));const real=data.directory.find(w=>w.jid===g.jid)?.subject;if(real&&real!==g.name)name.append(element('span','group-subject',real));
-   const active=g.enabled&&g.permitted&&!g.paused,meta=element('div','row-meta');meta.append(element('span','status-badge'+(g.today_status==='uncertain'?' warning':active?' active':''),g.today_status==='uncertain'?'راجع الإرسال':active?'مفعّل':'موقوف'),element('span','row-time',g.daily_time?.slice(0,5)||'—'),element('span','row-edit','إعدادات الجروب'));summary.append(name,meta);
+   const active=g.enabled&&g.permitted&&!g.paused,meta=element('div','row-meta');meta.append(element('span','status-badge'+(g.today_status==='uncertain'?' warning':active?' active':''),g.today_status==='uncertain'?'راجع الإرسال':active?'مفعّل':'موقوف'),element('span','row-time','ضمن الطابور اليومي'),element('span','row-edit','إعدادات الجروب'));summary.append(name,meta);
    const form=element('div','group-form'),select=element('select');select.setAttribute('aria-label','جروب واتساب لـ '+g.name);
    for(const w of [{jid:'',subject:'— غير مربوط —'},...data.directory]){const opt=element('option','',w.subject);opt.value=w.jid;select.append(opt);}
    if(draft.jid&&!data.directory.some(w=>w.jid===draft.jid)){const opt=element('option','','الجروب السابق غير متاح الآن');opt.value=draft.jid;select.append(opt);}select.value=draft.jid||'';
-   const time=input('time',draft.time,'موعد '+g.name),pause=input('checkbox',draft.paused,'إيقاف '+g.name),enable=input('checkbox',draft.enabled,'تفعيل '+g.name),permit=input('checkbox',draft.permitted,'تصريح '+g.name);
+   const pause=input('checkbox',draft.paused,'إيقاف '+g.name),enable=input('checkbox',draft.enabled,'تفعيل '+g.name),permit=input('checkbox',draft.permitted,'تصريح '+g.name);
    const controls=element('div','permission-controls');controls.append(labeled('تفعيل الجروب',enable),labeled('أؤكد أن الجروب يسمح بنشر العروض',permit),labeled('إيقاف الجدولة مؤقتًا',pause));
    const save=element('button','',drafts.has(g.id)?'حفظ التعديلات':'حفظ الجروب');
-   const read=()=>({jid:select.value||null,time:time.value,paused:pause.checked,enabled:enable.checked,permitted:permit.checked});
+   const read=()=>({jid:select.value||null,paused:pause.checked,enabled:enable.checked,permitted:permit.checked});
    form.addEventListener('input',()=>{drafts.set(g.id,read());save.textContent='حفظ التعديلات';});
    save.onclick=async()=>{save.disabled=true;try{await post({action:'group',groupId:g.id,...read()});drafts.delete(g.id);notice('تم حفظ إعدادات '+g.name);await load();renderGroups();}catch{notice('تعذر الحفظ؛ راجع الجروب وتصريح النشر وعدم ربطه باسم آخر.');}finally{save.disabled=false;}};
    const test=element('button','secondary','إرسال اختبار فعلي');test.disabled=!g.enabled||!g.permitted||!data.settings.manual_enabled||!data.linked;test.onclick=async()=>{test.disabled=true;try{await post({action:'test',groupId:g.id});notice('تم طلب اختبار لـ '+g.name+'؛ يخضع للفاصل والحد اليومي.');await load();}catch{notice('الاختبار متوقف أو هناك اختبار في الانتظار.');}finally{test.disabled=!g.enabled||!g.permitted||!data.settings.manual_enabled||!data.linked;}};
    const actions=element('div','group-actions');actions.append(save,test);const note=element('p','group-state-note','حملة اليوم: '+(states[g.today_status]||'لم يتم الإرسال')+' · آخر اختبار: '+(states[g.test_status]||'لا يوجد'));
-   form.append(field('جروب واتساب المرتبط',select),field('الموعد اليومي · توقيت القاهرة',time),controls,note,actions);row.append(summary,form);$('groups').append(row);
+   form.append(field('جروب واتساب المرتبط',select),controls,note,actions);row.append(summary,form);$('groups').append(row);
   }
  }
  async function load(){

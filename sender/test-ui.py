@@ -39,11 +39,11 @@ with sync_playwright() as p:
  assert page.locator('#sender-groups > details').count()==1
  page.locator('#sender-groups summary').click()
  assert page.get_by_role('button',name='إرسال اختبار فعلي').is_disabled()
- page.get_by_label('موعد بروكر',exact=True).fill('13:45')
- page.locator('#sender-search').fill('جروب تجريبي 25')
- assert page.locator('#sender-groups > details').count()==1
- page.locator('#sender-search').fill('بروكر')
- assert page.get_by_label('موعد بروكر',exact=True).input_value()=='13:45'
+ assert page.locator('#sender-groups input[type=time]').count()==0
+ assert 'ضمن الطابور اليومي' in page.locator('#sender-groups').inner_text()
+ page.get_by_role('button',name='حفظ الجروب',exact=True).click()
+ page.get_by_text('تم حفظ إعدادات بروكر',exact=True).wait_for()
+ assert posts[-1]['action']=='group' and 'time' not in posts[-1]
  page.get_by_role('tab',name='الربط والمزامنة',exact=True).click()
  assert page.locator('#sender-qr').is_visible()
  page.get_by_role('tab',name='إعدادات الإرسال',exact=True).click()
@@ -64,6 +64,9 @@ with sync_playwright() as p:
  assert page.locator('#overview').is_visible()
  assert page.locator('#schedule-status').inner_text()=='النشر التلقائي مفعل'
  page.screenshot(path=str(repo.parent/'glass-overview.png'),full_page=True,animations='disabled')
+ page.get_by_role('link',name='الإعدادات',exact=True).click()
+ assert page.locator('#settings input[type=time]').count()==1
+ assert page.locator('#time').input_value()=='11:00'
  page.get_by_role('link',name='الجروبات',exact=True).click()
  assert page.locator('#sender-group-view').is_visible()
  page.evaluate('window.scrollTo(0,0)')
@@ -72,7 +75,7 @@ with sync_playwright() as p:
  page.screenshot(path=str(repo.parent/'glass-mobile.png'),full_page=True,animations='disabled')
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  page.screenshot(path=str(repo.parent/'glass-mobile.png'),full_page=True,animations='disabled')
- assert len(posts)==2,posts
+ assert len(posts)==3,posts
  assert page.locator('#group-count').inner_text()=='25'
  page.goto('https://sender-test.invalid/#sender-panel')
  page.locator('#sender-connection-view').wait_for(state='visible')
@@ -85,4 +88,4 @@ with sync_playwright() as p:
  assert not page.locator('#sender-qr').is_visible()
  assert not errors,errors
  browser.close()
-print('PASS: tabs, 25-group pagination/search/filter, drafts preserved, explicit settings/test requests, QR, authorization and mobile width; no unintended requests or JS errors')
+print('PASS: tabs, 25-group pagination/search/filter, single daily start, no group times, explicit group/settings/test requests, QR, authorization and mobile width; no unintended requests or JS errors')
