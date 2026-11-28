@@ -11,7 +11,7 @@ const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.is
 export function snapshot(u){
  if(u?.project!=='cairo-plaza'||u.status!=='AVAILABLE'||typeof u.code!=='string'||!u.code.trim()||!Object.hasOwn(floors,u.floor)||!Object.hasOwn(types,u.type)||!pos(u.area)||!int(u.pricePerMeterMinor)||!int(u.totalMinor)||typeof u.revision!=='string'||!u.revision)throw Error('Invalid or unavailable inventory');
  const p=u.plan;
- if(!p||typeof p.id!=='string'||!p.id||!Array.isArray(p.payments)||!p.payments.length||!p.payments.every(x=>x&&['down_payment','installment','delivery','other','maintenance'].includes(x.kind)&&int(x.amountMinor)&&validDate(x.dueDate))||p.payments.filter(x=>x.kind==='down_payment').length>1||p.payments.filter(x=>x.kind!=='maintenance').reduce((a,x)=>a+x.amountMinor,0)!==u.totalMinor)throw Error('Missing or inconsistent payment schedule');
+ if(!p||typeof p.id!=='string'||!p.id||!Array.isArray(p.payments)||!p.payments.length||!p.payments.every(x=>x&&['down_payment','installment','delivery','other','maintenance'].includes(x.kind)&&int(x.amountMinor)&&(validDate(x.dueDate)||(x.kind==='maintenance'&&x.dueDate==='')))||p.payments.filter(x=>x.kind==='down_payment').length>1||p.payments.filter(x=>x.kind!=='maintenance').reduce((a,x)=>a+x.amountMinor,0)!==u.totalMinor)throw Error('Missing or inconsistent payment schedule');
  const outdoor=u.outdoorArea!=null||u.outdoorPricePerMeterMinor!=null;
  if(outdoor&&(!pos(u.outdoorArea)||!int(u.outdoorPricePerMeterMinor)))throw Error('Incomplete outdoor pricing');
  return {project:u.project,code:u.code,revision:u.revision,floor:u.floor,type:u.type,area:u.area,pricePerMeterMinor:u.pricePerMeterMinor,totalMinor:u.totalMinor,outdoorArea:u.outdoorArea??null,outdoorPricePerMeterMinor:u.outdoorPricePerMeterMinor??null,plan:{id:p.id,payments:p.payments.map(x=>({kind:x.kind,amountMinor:x.amountMinor,dueDate:x.dueDate}))}};
@@ -32,7 +32,7 @@ export function createCampaign(unit,date){
  const intro=intros[Math.floor(Date.parse(date)/86400000)%intros.length];
  const lines=['🏢 CAIRO PLAZA | كايرو بلازا','',intro,'','🔶 الدور '+floors[s.floor],'','▪️ '+types[s.type],'- كود الوحدة: '+s.code+'.','- '+(s.outdoorArea?'المساحة الداخلية':'المساحة')+': '+area(s.area)+'.','- '+(s.outdoorArea?'سعر المتر الداخلي':'سعر المتر')+': '+money(s.pricePerMeterMinor)+'.',...(s.outdoorArea?['- المساحة الخارجية: '+area(s.outdoorArea)+'.','- سعر المتر الخارجي: '+money(s.outdoorPricePerMeterMinor)+'.']:[]),'- إجمالي السعر: '+money(s.totalMinor)+'.','','🔶 نظام السداد','','▪️ المقدم: '+money(down?.amountMinor??0)+'.'];
  if(amounts.length)lines.push('▪️ الأقساط: '+amounts.length+' قسط — '+(Math.min(...amounts)===Math.max(...amounts)?money(amounts[0]):'من '+money(Math.min(...amounts))+' إلى '+money(Math.max(...amounts)))+'.');
- for(const x of p.filter(x=>['delivery','other','maintenance'].includes(x.kind)))lines.push('▪️ '+(x.kind==='delivery'?'دفعة الاستلام':x.kind==='maintenance'?'الصيانة (إضافية)':'دفعة إضافية')+': '+money(x.amountMinor)+' ('+x.dueDate+').');
+ for(const x of p.filter(x=>['delivery','other','maintenance'].includes(x.kind)))lines.push('▪️ '+(x.kind==='delivery'?'دفعة الاستلام':x.kind==='maintenance'?'الصيانة (إضافية)':'دفعة إضافية')+': '+money(x.amountMinor)+(x.dueDate?' ('+x.dueDate+')':'')+'.');
  lines.push('','📎 تفاصيل جدول السداد حسب الأوفر المرفق.');
  return {date,code:s.code,floor:s.floor,snapshot:s,snapshotHash:digest(s),post:lines.join('\n')};
 }
