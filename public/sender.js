@@ -13,6 +13,9 @@
    const r=await fetch(api,{cache:'no-store'});if(r.status===401){$('panel').hidden=true;$('qr').hidden=true;$('qr').removeAttribute('src');return;}if(!r.ok)throw Error();const d=await r.json();$('panel').hidden=false;
    $('state').textContent=d.linked?'واتساب متصل — التلقائي '+(d.settings.auto_enabled?'مفعل':'متوقف'):d.online?'خدمة sender تعمل — واتساب غير متصل':'خدمة sender متوقفة أو لم ترسل نبضة منذ دقيقة';
    if(d.qr&&/^data:image\/png;base64,/.test(d.qr)){$('qr').src=d.qr;$('qr').hidden=false;}else{$('qr').hidden=true;$('qr').removeAttribute('src');}
+   $('sync').textContent='عدد الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' — جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' — آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');
+   $('directory').replaceChildren();for(const w of d.directory){const name=document.createElement('p');name.textContent=w.subject;$('directory').append(name);}
+   $('import').disabled=!d.directory.length;
    // Polling never overwrites unsaved settings or a focused group control.
    if(dirty)return;
    $('auto').checked=d.settings.auto_enabled;$('manual').checked=d.settings.manual_enabled;$('min').value=d.settings.gap_min;$('max').value=d.settings.gap_max;$('limit').value=d.settings.daily_limit;
@@ -32,5 +35,6 @@
  }
  $('save').onclick=async()=>{try{await post({action:'settings',auto:$('auto').checked,manual:$('manual').checked,min:Number($('min').value),max:Number($('max').value),limit:Number($('limit').value)});dirty=false;notice('تم حفظ إعدادات الإرسال');await load();}catch{notice('تعذر حفظ الإعدادات؛ راجع الفاصل والحد اليومي.');}};
  $('refresh').onclick=async()=>{try{await post({action:'refresh'});notice('تم طلب تحديث الجروبات من sender.');}catch{notice('تعذر طلب التحديث');}};
+ $('import').onclick=async()=>{const button=$('import');button.disabled=true;try{const result=await post({action:'import-groups'});dirty=false;notice('تم استيراد '+result.imported+' جروب. كل الجروبات الجديدة موقوفة بدون تصريح إرسال.');await load();}catch{notice('تعذر استيراد الجروبات');}finally{button.disabled=false;}};
  load();setInterval(load,10000);
 })();

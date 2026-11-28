@@ -9,6 +9,7 @@ import {cairoDate} from '../../src/offer-client.mjs';
 import {createSenderDashboard} from '../../api/sender-dashboard.mjs';
 import {createDailyCampaign} from '../../src/campaign.mjs';
 import {fixture as offerFixture,demoUnits} from '../../src/fixture.mjs';
+import {importDirectory} from '../../src/import-groups.mjs';
 export function sqlFor(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(sqlFor(tx)));return sql;}
 async function fixture(){
  const db=new PGlite();
@@ -111,5 +112,15 @@ test('sender dashboard checks auth/origin, validates settings, binds permissions
  assert.equal((await call({action:'test',groupId:'1'})).statusCode,200);assert.equal((await call({action:'test',groupId:'1'})).statusCode,409);
  await f.sql`UPDATE wa_link_state SET linked=true,heartbeat_at=now()-interval '2 minutes',qr_data_url='data:image/png;base64,private',qr_expires_at=now()+interval '1 minute'`;
  const state=response();await h({method:'GET',headers},state);assert.equal(state.data.linked,false);assert.equal(state.data.qr,null);assert.ok(!JSON.stringify(state.data).includes('wa_auth_state'));
+ }finally{await f.db.close();}
+});
+test('directory import maps every group, handles duplicate names, repeats safely and never enables publication',async()=>{
+ const f=await fixture();try{
+ await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('234567@g.us','test'),('345678@g.us','test')`;
+ assert.deepEqual(await importDirectory(f.sql),{imported:2,total:3});
+ assert.deepEqual(await importDirectory(f.sql),{imported:0,total:3});
+ const rows=await f.sql`SELECT g.enabled,g.permission_verified_at,s.paused FROM broker_groups g JOIN broker_group_schedule_drafts s ON s.group_id=g.id WHERE g.provider_group_id<>'123456@g.us'`;
+ assert.equal(rows.length,2);for(const r of rows){assert.equal(r.enabled,false);assert.equal(r.permission_verified_at,null);assert.equal(r.paused,true);}
+ assert.equal((await f.sql`SELECT count(*)::int AS n FROM wa_jobs`)[0].n,0);
  }finally{await f.db.close();}
 });

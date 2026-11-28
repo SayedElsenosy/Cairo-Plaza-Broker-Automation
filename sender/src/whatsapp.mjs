@@ -3,7 +3,7 @@ import QRCode from 'qrcode';
 import pino from 'pino';
 import {useDbAuthState} from './auth-state.mjs';
 export function createWhatsApp({sql,key,fatal}){
- const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth;
+ const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth,groupTimer;
  let events=Promise.resolve();
  const enqueue=fn=>{events=events.then(fn).catch(()=>fatal('whatsapp_state_write_failed'));};
  async function publish(detail,qr=null){await sql`UPDATE wa_link_state SET linked=${linked},detail=${detail},qr_data_url=${qr},qr_expires_at=${qr?new Date(Date.now()+45000):null},updated_at=now() WHERE id=1`;}
@@ -13,6 +13,8 @@ export function createWhatsApp({sql,key,fatal}){
   await sql.transaction(async db=>{await db`UPDATE whatsapp_group_directory SET active=false`;for(const g of groups){if(!g.id?.endsWith('@g.us'))continue;await db`INSERT INTO whatsapp_group_directory(jid,subject,participants,active) VALUES(${g.id},${g.subject||g.id},${g.participants?.length||0},true) ON CONFLICT(jid) DO UPDATE SET subject=EXCLUDED.subject,participants=EXCLUDED.participants,active=true,updated_at=now()`;}});
   return groups.length;
  }
+ const periodic=setInterval(()=>{if(linked&&!stopped)scheduleGroupRefresh();},10*60000);
+ function scheduleGroupRefresh(){if(groupTimer||stopped)return;groupTimer=setTimeout(()=>{groupTimer=null;enqueue(async()=>{if(linked)try{await refreshGroups();}catch{console.error('group_sync_failed_will_retry');}});},3000);}
  async function assertGroup(jid){
   if(!linked||!sock)throw Error('whatsapp_disconnected');
   if(!jid.endsWith('@g.us'))throw Error('group_required');
@@ -27,6 +29,7 @@ export function createWhatsApp({sql,key,fatal}){
   const current=makeWASocket({auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
   sock=current;
   current.ev.on('creds.update',()=>enqueue(()=>auth.saveCreds()));
+  for(const name of ['groups.upsert','groups.update','group-participants.update'])current.ev.on(name,()=>{if(current===sock)scheduleGroupRefresh();});
   current.ev.on('connection.update',u=>{
    if(current!==sock)return;
    if(u.connection==='close')linked=false;
@@ -52,6 +55,6 @@ export function createWhatsApp({sql,key,fatal}){
    const text=await sock.sendMessage(job.jid,{text:campaign.post},{messageId:messageId+'A'});await onText(text?.key?.id);
    return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`},{messageId});
   },
-  async stop(){stopped=true;linked=false;clearTimeout(timer);sock?.end(undefined);await events;await auth?.flush();await publish('stopped');}
+  async stop(){stopped=true;linked=false;clearTimeout(timer);clearTimeout(groupTimer);clearInterval(periodic);sock?.end(undefined);await events;await auth?.flush();await publish('stopped');}
  };
 }
