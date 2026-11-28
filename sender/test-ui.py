@@ -62,6 +62,7 @@ with sync_playwright() as p:
  page.locator('#sender-filter').select_option('all')
  page.get_by_role('link',name='لوحة التحكم',exact=True).click()
  assert page.locator('#overview').is_visible()
+ assert page.locator('#schedule-status').inner_text()=='النشر التلقائي مفعل'
  page.screenshot(path=str(repo.parent/'glass-overview.png'),full_page=True,animations='disabled')
  page.get_by_role('link',name='الجروبات',exact=True).click()
  assert page.locator('#sender-group-view').is_visible()
