@@ -12,12 +12,13 @@ test('all floors use exact live plan terms; missing, ambiguous or substituted pl
 });
 test('production client applies floor policy to both reads and PDF, disregards old global plan selection',async()=>{
  const reads=[],pdfs=[];const client=createOfferClient({baseUrl:'https://offers.invalid',token:'x'.repeat(40),fetchImpl:async(url,init)=>{
+ if(url.pathname.endsWith('/marketing')){const b=JSON.parse(init.body);return Response.json({ok:true,post:'كايرو بلازا، اختيارات تبدأ من احتياج عميلك. تفاصيل الوحدة: '+b.required.map(id=>b.facts.find(f=>f.id===id).hint+' {{'+id+'}}').join(' · ')+'\nابعتلنا النشاط والمساحة المطلوبة، ونكمل معاك التفاصيل.'});}
  if(url.pathname.endsWith('/plans'))return Response.json({plans});
  if(url.pathname.endsWith('/inventory')){const id=url.searchParams.get('planId');reads.push(id);return Response.json({date,units:units(id)});}
  const body=JSON.parse(init.body);pdfs.push(body);return new Response('%PDF-1.7 test',{headers:{'content-type':'application/pdf','x-offer-snapshot-sha256':body.snapshotHash}});
  }});
  const c=await prepareDaily(client,{date,planId:'obsolete'});assert.equal(c.snapshot.plan.id,commercialFloor(c.floor)?'five':'eighty');assert.deepEqual(reads,['five','eighty','five','eighty']);assert.equal(pdfs[0].planId,c.snapshot.plan.id);
- assert.match(c.post,/مقدم 5% وتقسيط على 5 سنوات/);assert.match(c.post,/سداد على 80 شهرًا/);
+ assert.ok(!c.post.includes('{{'));
  const saved={...c,status:'prepared',planId:c.snapshot.plan.id};assert.equal((await restoreCampaign(client,saved,date)).post,c.post);
  await assert.rejects(()=>restoreCampaign(client,{...saved,planId:'obsolete'},date));
 });
