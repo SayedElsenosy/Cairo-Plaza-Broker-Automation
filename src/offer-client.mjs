@@ -25,3 +25,17 @@ export async function prepareDaily(client,{date=cairoDate(),history=[],planId}={
  verifySummary(c,fresh);
  return {...c,...verifyOffer(c,pdf,matching[0])};
 }
+
+export async function restoreCampaign(client,saved,today=cairoDate()){
+ if(!saved||saved.date!==today||!['prepared','approved'].includes(saved.status)||!saved.planId||!saved.summaryHash)throw Error('Campaign cannot be reused');
+ const units=await client.inventory(today,saved.planId);
+ const match=units.filter(u=>u.code===saved.code&&u.floor===saved.floor&&u.plan?.id===saved.planId);
+ if(match.length!==1)throw Error('Saved campaign changed');
+ const c=createDailyCampaign(match[0],today,units);
+ if(c.snapshotHash!==saved.snapshotHash||c.summaryHash!==saved.summaryHash)throw Error('Saved campaign changed');
+ const pdf=await client.pdf(c),fresh=await client.inventory(today,saved.planId);
+ const current=fresh.filter(u=>u.code===saved.code&&u.floor===saved.floor&&u.plan?.id===saved.planId);
+ if(current.length!==1)throw Error('Saved campaign changed');
+ verifySummary(c,fresh);
+ return {...c,...verifyOffer(c,pdf,current[0]),post:saved.post};
+}
