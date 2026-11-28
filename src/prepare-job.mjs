@@ -16,7 +16,7 @@ export async function runPrepareJob({sql=database(),env=process.env,now=new Date
  const exists=await sql`SELECT 1 FROM campaigns WHERE campaign_date=${date}::date`;
  if(exists.length)return {status:'already_prepared',date};
  const client=clientFactory({baseUrl:env.OFFER_API_BASE_URL,token:oidcToken??env.OFFER_API_TOKEN});
- const campaign=await prepare(client,{date,history:await history(sql),planId:settings.payment_plan_id??undefined});
+ const campaign=await prepare(client,{date,history:await history(sql)});
  if(campaign.date!==date||!campaign.pdf)throw Error('Invalid prepared campaign');
  const result=await save(campaign,sql);
  return {status:result.created?'prepared':'already_prepared',date};

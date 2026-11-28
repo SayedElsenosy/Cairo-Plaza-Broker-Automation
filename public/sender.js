@@ -41,7 +41,7 @@
  async function load(){
   if(running)return;running=true;
   try{
-   const r=await fetch(api,{cache:'no-store'});if(r.status===401){$('panel').hidden=true;$('qr').hidden=true;$('qr').removeAttribute('src');return;}if(!r.ok)throw Error();data=await r.json();const d=data;$('panel').hidden=false;
+   const r=await fetch(api,{cache:'no-store'});if(r.status===401){$('panel').hidden=true;$('qr').hidden=true;$('qr').removeAttribute('src');return;}if(!r.ok)throw Error();data=await r.json();const d=data;$('panel').hidden=false;$('copy-state').textContent=d.copy?.engine==='cloudflare_ai'?'صياغة الرسائل: Cloudflare Workers AI — آخر توليد ناجح.':d.copy?.engine==='local_ai'?'صياغة الرسائل: محرك ذكاء اصطناعي محلي — آخر توليد ناجح.':'صياغة الرسائل: قوالب متنوعة؛ محرك الذكاء الاصطناعي '+((d.copy?.detail||'not_configured')==='not_configured'?'غير مربوط.':'لم ينتج نصًا صالحًا؛ تم استخدام الصياغة البديلة.');
    $('state').textContent=d.linked?'واتساب متصل · النشر التلقائي '+(d.settings.auto_enabled?'مفعل':'متوقف'):d.online?'خدمة الربط تعمل · واتساب غير متصل':'خدمة الربط متوقفة أو لا تستجيب';
    if(d.qr&&/^data:image\/png;base64,/.test(d.qr)){$('qr').src=d.qr;$('qr').hidden=false;}else{$('qr').hidden=true;$('qr').removeAttribute('src');}
    $('sync').textContent='الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' · جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' · آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');

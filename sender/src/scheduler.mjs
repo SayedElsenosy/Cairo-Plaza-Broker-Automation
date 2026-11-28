@@ -1,3 +1,4 @@
+import {campaignCopy} from '../../src/ai-copy.mjs';
 import {randomBytes} from 'node:crypto';
 import {cairoDate,createOfferClient,prepareDaily,restoreCampaign} from '../../src/offer-client.mjs';
 import {recentHistory,savePrepared,readCampaign} from '../../src/db.mjs';
@@ -12,7 +13,7 @@ export async function deliver({job,preflight,reserve,send,finish,retry,uncertain
  try{const receipt=await send(content,attempt);if(!receipt?.key?.id)throw Error('No provider receipt');await finish(receipt.key.id,attempt);return 'sent';}
  catch{await uncertain(attempt);return 'uncertain';}
 }
-export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.random,guard=async()=>{},clientFactory=createOfferClient,prepare=prepareDaily,restore=restoreCampaign}){
+export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.random,guard=async()=>{},clientFactory=createOfferClient,prepare=prepareDaily,restore=restoreCampaign,copyFactory=campaignCopy}){
  let busy=false,lastPrepareFail=0;
  const client=()=>clientFactory({baseUrl:env.OFFER_API_BASE_URL,token:env.OFFER_API_TOKEN});
  const configuration=async()=>{const [s]=await sql`SELECT w.*,c.daily_time::text,c.payment_plan_id FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1`;return s;};
@@ -29,7 +30,8 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
    await sql`UPDATE wa_jobs SET status='expired',updated_at=now() WHERE campaign_date<${date}::date AND status IN ('pending','retry','preparing')`;
    if(settings.auto_enabled&&clock>=settings.daily_time.slice(0,5)&&at.getTime()-lastPrepareFail>=15*60000){
     if(!await readCampaign(date,sql))try{
-     const history=await recentHistory(sql),c=await prepare(client(),{date,history,planId:settings.payment_plan_id||undefined});
+     const history=await recentHistory(sql),source=client(),copy=await copyFactory(date,{env,client:source}),c=await prepare(source,{date,history,copy:copy.copy});
+     await sql`UPDATE wa_link_state SET copy_engine=${copy.engine},copy_detail=${copy.reason},copy_checked_at=now() WHERE id=1`;
      // Preserve the shared selection pipeline, but never auto-publish its fallback
      // if every remaining unit was already used in the last 30 days.
      if(history.some(h=>h.code===c.code&&h.floor===c.floor&&h.date<date&&Date.parse(date)-Date.parse(h.date)<30*86400000))throw Error('No non-repeated candidate');

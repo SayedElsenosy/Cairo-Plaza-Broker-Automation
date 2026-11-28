@@ -11,7 +11,7 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
   const sql=dbFactory();if(!await authorize(req,sql))return res.status(401).json({ok:false});
   if(req.method==='GET'){
    const [settings]=await sql`SELECT w.auto_enabled,w.manual_enabled,w.gap_min,w.gap_max,w.daily_limit,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1`;
-   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at FROM wa_link_state WHERE id=1`;
+   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at,copy_engine,copy_detail,copy_checked_at FROM wa_link_state WHERE id=1`;
    const online=Boolean(wa?.heartbeat_at&&Date.now()-new Date(wa.heartbeat_at).getTime()<60000);
    const directory=await sql`SELECT jid,subject,updated_at FROM whatsapp_group_directory WHERE active ORDER BY subject`;
    const [sync]=await sql`SELECT count(*) FILTER(WHERE done_at IS NULL)::int AS pending,max(done_at) AS last_completed FROM wa_commands`;
@@ -19,7 +19,7 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
     (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.campaign_date=${cairoDate()}::date AND j.kind='auto' ORDER BY id DESC LIMIT 1) AS today_status,
     (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.kind='test' ORDER BY id DESC LIMIT 1) AS test_status
     FROM broker_groups g LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id ORDER BY g.name LIMIT 500`;
-   return res.status(200).json({ok:true,settings,online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,directory,groups,sync});
+   return res.status(200).json({ok:true,settings,copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,directory,groups,sync});
   }
   const b=req.body||{};
   if(b.action==='import-groups')return res.status(200).json({ok:true,...await importDirectory(sql)});

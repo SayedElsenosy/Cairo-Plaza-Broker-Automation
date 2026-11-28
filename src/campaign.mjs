@@ -1,3 +1,4 @@
+import {planCaption} from './payment-policy.mjs';
 import {createHash} from 'node:crypto';
 import {marketingCopy} from './marketing-copy.mjs';
 const floors={basement:'البيزمنت | Basement',ground:'الأرضي | Ground Floor',first:'الأول | First Floor',second:'الثاني | Second Floor',third:'الثالث | Third Floor',fourth:'الرابع | Fourth Floor',fifth:'الخامس | Fifth Floor',sixth:'السادس | Sixth Floor'};
@@ -31,10 +32,9 @@ export function createCampaign(unit,date){
  if(!validDate(date))throw Error('Cairo date required');
  const s=snapshot(unit),p=s.plan.payments,down=p.find(x=>x.kind==='down_payment'),amounts=p.filter(x=>x.kind==='installment').map(x=>x.amountMinor);
  const intro=intros[Math.floor(Date.parse(date)/86400000)%intros.length];
- const lines=['🏢 CAIRO PLAZA | كايرو بلازا','',intro,'','🔶 الدور '+floors[s.floor],'','▪️ '+types[s.type],'- كود الوحدة: '+s.code+'.','- '+(s.outdoorArea?'المساحة الداخلية':'المساحة')+': '+area(s.area)+'.','- '+(s.outdoorArea?'سعر المتر الداخلي':'سعر المتر')+': '+money(s.pricePerMeterMinor)+'.',...(s.outdoorArea?['- المساحة الخارجية: '+area(s.outdoorArea)+'.','- سعر المتر الخارجي: '+money(s.outdoorPricePerMeterMinor)+'.']:[]),'- إجمالي السعر: '+money(s.totalMinor)+'.','','🔶 نظام السداد','','▪️ المقدم: '+money(down?.amountMinor??0)+'.'];
- if(amounts.length)lines.push('▪️ الأقساط: '+amounts.length+' قسط — '+(Math.min(...amounts)===Math.max(...amounts)?money(amounts[0]):'من '+money(Math.min(...amounts))+' إلى '+money(Math.max(...amounts)))+'.');
- for(const x of p.filter(x=>['delivery','other','maintenance'].includes(x.kind)))lines.push('▪️ '+(x.kind==='delivery'?'دفعة الاستلام':x.kind==='maintenance'?'الصيانة (إضافية)':'دفعة إضافية')+': '+money(x.amountMinor)+(x.dueDate?' ('+x.dueDate+')':'')+'.');
- lines.push('','📎 تفاصيل جدول السداد حسب الأوفر المرفق.');
+ const lines=['🏢 CAIRO PLAZA | كايرو بلازا','',intro,'','🔶 الدور '+floors[s.floor],'','▪️ '+types[s.type],'- كود الوحدة: '+s.code+'.','- '+(s.outdoorArea?'المساحة الداخلية':'المساحة')+': '+area(s.area)+'.','- '+(s.outdoorArea?'سعر المتر الداخلي':'سعر المتر')+': '+money(s.pricePerMeterMinor)+'.',...(s.outdoorArea?['- المساحة الخارجية: '+area(s.outdoorArea)+'.','- سعر المتر الخارجي: '+money(s.outdoorPricePerMeterMinor)+'.']:[]),'- إجمالي السعر: '+money(s.totalMinor)+'.','','🔶 نظام السداد'+(planCaption(unit.plan)?' | '+planCaption(unit.plan):''),'','▪️ المقدم: '+money(down?.amountMinor??0)+'.'];
+ if(amounts.length)lines.push('▪️ الأقساط: '+amounts.length+(unit.plan.installmentIntervalMonths===3?' قسط ربع سنوي — ':unit.plan.installmentIntervalMonths===1?' قسط شهري — ':' قسط — ')+(Math.min(...amounts)===Math.max(...amounts)?money(amounts[0]):'من '+money(Math.min(...amounts))+' إلى '+money(Math.max(...amounts)))+'.');
+ for(const x of p.filter(x=>['delivery','other'].includes(x.kind)))lines.push('▪️ '+(x.kind==='delivery'?'دفعة الاستلام':'دفعة إضافية')+': '+money(x.amountMinor)+(x.dueDate?' ('+x.dueDate+')':'')+'.');
  return {date,code:s.code,floor:s.floor,snapshot:s,snapshotHash:digest(s),post:lines.join('\n')};
 }
 export function verifyOffer(campaign,offer,current){
@@ -52,11 +52,12 @@ export function inventorySummary(units){
  const lines=[];
  for(const [floor,label] of Object.entries(floors)){
   const rows=valid.filter(s=>s.floor===floor);if(!rows.length)continue;
-  lines.push('🔶 الدور '+label);
+  lines.push('📍 '+label);
+  const caption=planCaption(units.find(u=>u.floor===floor)?.plan);if(caption)lines.push('💳 '+caption);
   for(const [type,title] of Object.entries(plural)){
    const group=rows.filter(s=>s.type===type);if(!group.length)continue;
    const indoor=group.filter(s=>!s.outdoorArea),outdoor=group.filter(s=>s.outdoorArea);
-   lines.push('▪️ '+title);
+   lines.push('• '+title);
    if(indoor.length)lines.push('- المساحات: '+range(indoor.map(s=>s.area),area)+'.','- سعر المتر: '+range(indoor.map(s=>s.pricePerMeterMinor),money)+'.');
    if(outdoor.length)lines.push('- المساحات الداخلية: '+range(outdoor.map(s=>s.area),area)+'.','- المساحات الخارجية: '+range(outdoor.map(s=>s.outdoorArea),area)+'.','- سعر المتر الداخلي: '+range(outdoor.map(s=>s.pricePerMeterMinor),money)+'.','- سعر المتر الخارجي: '+range(outdoor.map(s=>s.outdoorPricePerMeterMinor),money)+'.');
   }
@@ -64,10 +65,10 @@ export function inventorySummary(units){
  }
  return lines.join('\n').trim();
 }
-export function createDailyCampaign(unit,date,units){
- const c=createCampaign(unit,date),summary=inventorySummary(units),copy=marketingCopy(date);
- const unitTitle='🔶 وحدة اليوم | تفاصيل الأوفر المرفق';
+export function createDailyCampaign(unit,date,units,generatedCopy){
+ const c=createCampaign(unit,date),summary=inventorySummary(units),copy=generatedCopy||marketingCopy(date);
+ const unitTitle='✨ وحدة اليوم | فرصة تعرضها على عميلك';
  const details=c.post.slice(c.post.indexOf('🔶 الدور '));
- return {...c,summaryHash:digest(summary),post:['🏢 CAIRO PLAZA | كايرو بلازا','',copy.opening,'ملخص الوحدات المتاحة حسب بيانات المشروع.','',summary,'',unitTitle,details,'',copy.closing,'الأسعار والإتاحات قابلة للتحديث؛ يرجى التأكيد قبل الحجز.'].join('\n')};
+ return {...c,summaryHash:digest(summary),post:['🏢 CAIRO PLAZA | كايرو بلازا','',copy.opening,'','🏙️ اختيارات المساحات والأسعار حسب النشاط','',summary,'',unitTitle,details,'',copy.closing].join('\n')};
 }
 export function verifySummary(campaign,units){if(digest(inventorySummary(units))!==campaign.summaryHash)throw Error('Inventory summary changed; regenerate');}

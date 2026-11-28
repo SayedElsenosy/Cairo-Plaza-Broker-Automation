@@ -67,6 +67,9 @@ with sync_playwright() as p:
  page.get_by_role('link',name='الإعدادات',exact=True).click()
  assert page.locator('#settings input[type=time]').count()==1
  assert page.locator('#time').input_value()=='11:00'
+ assert not page.locator('#plan').is_enabled()
+ assert '80 شهرًا' in page.locator('#plan').inner_text()
+ assert 'غير مربوط' in page.locator('#sender-copy-state').inner_text()
  page.get_by_role('link',name='الجروبات',exact=True).click()
  assert page.locator('#sender-group-view').is_visible()
  page.evaluate('window.scrollTo(0,0)')
