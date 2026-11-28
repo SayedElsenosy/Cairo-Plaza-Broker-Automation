@@ -1,0 +1,57 @@
+import makeWASocket,{DisconnectReason,makeCacheableSignalKeyStore,Browsers} from '@whiskeysockets/baileys';
+import QRCode from 'qrcode';
+import pino from 'pino';
+import {useDbAuthState} from './auth-state.mjs';
+export function createWhatsApp({sql,key,fatal}){
+ const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth;
+ let events=Promise.resolve();
+ const enqueue=fn=>{events=events.then(fn).catch(()=>fatal('whatsapp_state_write_failed'));};
+ async function publish(detail,qr=null){await sql`UPDATE wa_link_state SET linked=${linked},detail=${detail},qr_data_url=${qr},qr_expires_at=${qr?new Date(Date.now()+45000):null},updated_at=now() WHERE id=1`;}
+ async function refreshGroups(){
+  if(!linked)throw Error('whatsapp_disconnected');
+  const groups=Object.values(await sock.groupFetchAllParticipating());
+  await sql.transaction(async db=>{await db`UPDATE whatsapp_group_directory SET active=false`;for(const g of groups){if(!g.id?.endsWith('@g.us'))continue;await db`INSERT INTO whatsapp_group_directory(jid,subject,participants,active) VALUES(${g.id},${g.subject||g.id},${g.participants?.length||0},true) ON CONFLICT(jid) DO UPDATE SET subject=EXCLUDED.subject,participants=EXCLUDED.participants,active=true,updated_at=now()`;}});
+  return groups.length;
+ }
+ async function assertGroup(jid){
+  if(!linked||!sock)throw Error('whatsapp_disconnected');
+  if(!jid.endsWith('@g.us'))throw Error('group_required');
+  const m=await sock.groupMetadata(jid);const ids=[sock.user?.id,sock.user?.lid].filter(Boolean).map(id=>id.replace(/:\d+@/,'@'));
+  const me=m.participants?.find(p=>ids.includes(p.id)||ids.includes(p.phoneNumber)||ids.includes(p.lid));
+  if(!me||(m.announce&&!me.admin))throw Error('group_not_writable');
+ }
+ async function start(){
+  if(stopped)return;
+  linked=false;await publish('connecting');
+  auth=await useDbAuthState(sql,key,()=>fatal('session_write_failed'));
+  const current=makeWASocket({auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
+  sock=current;
+  current.ev.on('creds.update',()=>enqueue(()=>auth.saveCreds()));
+  current.ev.on('connection.update',u=>{
+   if(current!==sock)return;
+   if(u.connection==='close')linked=false;
+   enqueue(async()=>{
+    if(current!==sock||stopped)return;
+    if(u.qr)await publish('scan_qr',await QRCode.toDataURL(u.qr,{width:320,margin:2}));
+    if(u.connection==='open'){linked=true;retry=0;await publish('connected');await refreshGroups();}
+    if(u.connection==='close'){
+     const code=u.lastDisconnect?.error?.output?.statusCode;
+     await publish(code===DisconnectReason.loggedOut?'logged_out':'disconnected');
+     // Never erase an existing session automatically after logout or auth failure.
+     if([DisconnectReason.loggedOut,DisconnectReason.badSession,DisconnectReason.connectionReplaced,DisconnectReason.forbidden].includes(code))return;
+     timer=setTimeout(()=>start().catch(()=>fatal('reconnect_failed')),Math.min(30000,1000*2**Math.min(retry++,5)));
+    }
+   });
+  });
+ }
+ return {start,refreshGroups,assertGroup,isLinked:()=>linked,
+  async send(job,campaign,messageId,onText){
+   if(!linked)throw Error('whatsapp_disconnected');
+   if(job.kind==='test')return sock.sendMessage(job.jid,{text:'✅ اختبار ربط كايرو بلازا — تم بناءً على طلب مسؤول النظام.'},{messageId});
+   if(campaign.post.length<=1024)return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`,caption:campaign.post},{messageId});
+   const text=await sock.sendMessage(job.jid,{text:campaign.post},{messageId:messageId+'A'});await onText(text?.key?.id);
+   return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`},{messageId});
+  },
+  async stop(){stopped=true;linked=false;clearTimeout(timer);sock?.end(undefined);await events;await auth?.flush();await publish('stopped');}
+ };
+}

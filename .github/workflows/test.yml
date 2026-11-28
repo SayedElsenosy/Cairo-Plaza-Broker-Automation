@@ -14,3 +14,5 @@ jobs:
         with:
           persist-credentials: false
       - run: npm install --ignore-scripts && npm test
+
+      - run: npm ci --ignore-scripts --prefix sender && npm test --prefix sender
