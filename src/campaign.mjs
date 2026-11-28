@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-const floors={basement:'البيزمنت | Basement',ground:'الأرضي | Ground Floor',first:'الأول | First Floor',second:'الثاني | Second Floor',third:'الثالث | Third Floor',fourth:'الرابع | Fourth Floor',fifth:'الخامس | Fifth Floor'};
+const floors={basement:'البيزمنت | Basement',ground:'الأرضي | Ground Floor',first:'الأول | First Floor',second:'الثاني | Second Floor',third:'الثالث | Third Floor',fourth:'الرابع | Fourth Floor',fifth:'الخامس | Fifth Floor',sixth:'السادس | Sixth Floor'};
 const types={shop:'محل تجاري',showroom:'معرض | Showroom',office:'مكتب إداري',restaurant:'مطعم / كافيه',clinic:'عيادة طبية'};
 const intros=['فرصة جديدة لشركائنا من شركات التسويق العقاري.','اختيار اليوم من الوحدات المتاحة بمشروع كايرو بلازا.','أوفر اليوم لشركائنا في التسويق العقاري.','وحدة جديدة ضمن اختياراتنا اليومية لشركاء النجاح.','تفاصيل فرصة اليوم في كايرو بلازا لشركات البروكر.'];
 const fmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
