@@ -20,13 +20,19 @@ export default async function handler(req,res){
    const inventory=await client.inventory(date);
    if(!inventory.length)throw Error('No available inventory');
    stage='offer';await sql`UPDATE source_verification SET stage=${stage} WHERE id=1`;
-   const result=await prepareDaily(client,{date,history:[]});
+   let detail='selection';
+   const diagnosticClient={inventory:async day=>{detail='inventory_recheck';return client.inventory(day)},pdf:async c=>{detail='pdf_request';const result=await client.pdf(c);detail='pdf_received';return result}};
+   const result=await prepareDaily(diagnosticClient,{date,history:[]}).catch(error=>{
+    const message=String(error?.message||'');
+    const status=/^Offer service rejected request: (\d{3})$/.exec(message)?.[1];
+    throw Object.assign(new Error('Verification failed'),{diagnostic:status?'source_http_'+status:message.startsWith('Inventory summary changed')?'summary_changed':message.startsWith('Offer or current inventory')?'snapshot_or_pdf_mismatch':message.startsWith('No verified available units')?'no_verified_units':message.startsWith('Unit or payment plan')?'unit_changed':detail});
+   });
    if(result.pdf.length<1000)throw Error('Invalid PDF');
    await sql`UPDATE source_verification SET state='passed',stage='complete',checked_at=now() WHERE id=1`;
    return res.status(200).json({ok:true,state:'passed',stage:'complete'});
-  }catch{
+  }catch(error){
    await sql`UPDATE source_verification SET state='failed',stage=${stage},checked_at=now() WHERE id=1`;
-   return res.status(503).json({ok:false,state:'failed',stage});
+   return res.status(503).json({ok:false,state:'failed',stage,diagnostic:error?.diagnostic??'unavailable'});
   }
  }catch{return res.status(503).json({ok:false,state:'unavailable'});}
 }
