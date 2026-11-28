@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS broker_admin_sessions (token_hash text PRIMARY KEY CHECK(token_hash ~ '^[a-f0-9]{64}$'), expires_at timestamptz NOT NULL, created_at timestamptz NOT NULL DEFAULT now());

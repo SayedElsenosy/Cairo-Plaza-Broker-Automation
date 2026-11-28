@@ -1,0 +1,2 @@
+import {site,source,nonce,challenge,setCookie,privateHeaders} from '../src/admin.mjs';
+export default function handler(req,res){privateHeaders(res);if(req.method!=='GET')return res.status(405).end();const state=nonce(),verifier=nonce();res.setHeader('Set-Cookie',[setCookie('__Host-broker_state',state,300),setCookie('__Host-broker_verifier',verifier,300)]);const url=new URL('/api/broker/v1/admin/authorize',source);url.search=new URLSearchParams({state,challenge:challenge(verifier)});res.setHeader('Location',url.toString());return res.status(303).end();}
