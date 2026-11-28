@@ -1,0 +1,24 @@
+import {createCampaign,chooseUnit,verifyOffer} from './campaign.mjs';
+export function cairoDate(now=new Date()){
+ const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
+ const v=k=>p.find(x=>x.type===k).value;return v('year')+'-'+v('month')+'-'+v('day');
+}
+export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
+ const base=new URL(baseUrl);
+ if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||typeof token!=='string'||token.length<32)throw Error('Configure secure offer service');
+ async function call(path,body){
+  const res=await fetchImpl(new URL(path,base),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,Accept:body?'application/pdf':'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000)});
+  if(!res.ok)throw Error('Offer service rejected request: '+res.status);
+  return res;
+ }
+ return {
+  async inventory(date){const r=await call('/api/broker/v1/inventory?date='+encodeURIComponent(date));const j=await r.json();if(j.date!==date||!Array.isArray(j.units))throw Error('Invalid inventory envelope');return j.units;},
+  async pdf(c){const r=await call('/api/broker/v1/offer',{date:c.date,code:c.code,floor:c.floor,planId:c.snapshot.plan.id,snapshotHash:c.snapshotHash});return {snapshotHash:r.headers.get('x-offer-snapshot-sha256'),contentType:r.headers.get('content-type')?.split(';')[0],bytes:new Uint8Array(await r.arrayBuffer())};}
+ };
+}
+export async function prepareDaily(client,{date=cairoDate(),history=[]}={}){
+ const units=await client.inventory(date),chosen=chooseUnit(units,history,date),c=createCampaign(chosen,date),pdf=await client.pdf(c),fresh=await client.inventory(date);
+ const matching=fresh.filter(u=>u.code===c.code&&u.floor===c.floor&&u.plan?.id===c.snapshot.plan.id);
+ if(matching.length!==1)throw Error('Unit or payment plan no longer unique and available');
+ return {...c,...verifyOffer(c,pdf,matching[0])};
+}
