@@ -1,0 +1,42 @@
+import {createHash} from 'node:crypto';
+const floors={basement:'البيزمنت | Basement',ground:'الأرضي | Ground Floor',first:'الأول | First Floor',second:'الثاني | Second Floor',third:'الثالث | Third Floor',fourth:'الرابع | Fourth Floor',fifth:'الخامس | Fifth Floor'};
+const types={shop:'محل تجاري',showroom:'معرض | Showroom',office:'مكتب إداري',restaurant:'مطعم / كافيه',clinic:'عيادة طبية'};
+const intros=['فرصة جديدة لشركائنا من شركات التسويق العقاري.','اختيار اليوم من الوحدات المتاحة بمشروع كايرو بلازا.','أوفر اليوم لشركائنا في التسويق العقاري.','وحدة جديدة ضمن اختياراتنا اليومية لشركاء النجاح.','تفاصيل فرصة اليوم في كايرو بلازا لشركات البروكر.'];
+const fmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:2});
+const money=x=>fmt.format(x/100)+' جنيه',area=x=>fmt.format(x)+' م²';
+const digest=o=>createHash('sha256').update(JSON.stringify(o)).digest('hex');
+const pos=x=>typeof x==='number'&&Number.isFinite(x)&&x>0;
+const int=x=>Number.isSafeInteger(x)&&x>0;
+const validDate=x=>typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x))&&new Date(x).toISOString().slice(0,10)===x;
+export function snapshot(u){
+ if(u?.project!=='cairo-plaza'||u.status!=='AVAILABLE'||typeof u.code!=='string'||!u.code.trim()||!Object.hasOwn(floors,u.floor)||!Object.hasOwn(types,u.type)||!pos(u.area)||!int(u.pricePerMeterMinor)||!int(u.totalMinor)||typeof u.revision!=='string'||!u.revision)throw Error('Invalid or unavailable inventory');
+ const p=u.plan;
+ if(!p||typeof p.id!=='string'||!p.id||!Array.isArray(p.payments)||!p.payments.length||!p.payments.every(x=>x&&['down_payment','installment','delivery','other'].includes(x.kind)&&int(x.amountMinor)&&validDate(x.dueDate))||p.payments.filter(x=>x.kind==='down_payment').length!==1||p.payments.reduce((a,x)=>a+x.amountMinor,0)!==u.totalMinor)throw Error('Missing or inconsistent payment schedule');
+ const outdoor=u.outdoorArea!=null||u.outdoorPricePerMeterMinor!=null;
+ if(outdoor&&(!pos(u.outdoorArea)||!int(u.outdoorPricePerMeterMinor)))throw Error('Incomplete outdoor pricing');
+ return {project:u.project,code:u.code,revision:u.revision,floor:u.floor,type:u.type,area:u.area,pricePerMeterMinor:u.pricePerMeterMinor,totalMinor:u.totalMinor,outdoorArea:u.outdoorArea??null,outdoorPricePerMeterMinor:u.outdoorPricePerMeterMinor??null,plan:{id:p.id,payments:p.payments.map(x=>({kind:x.kind,amountMinor:x.amountMinor,dueDate:x.dueDate}))}};
+}
+export function chooseUnit(units,history=[],date){
+ if(!validDate(date))throw Error('Cairo date required');
+ const valid=units.flatMap(u=>{try{return [{raw:u,s:snapshot(u)}]}catch{return []}});
+ if(!valid.length)throw Error('No verified available units');
+ const recent=history.filter(h=>h.date<=date&&Date.parse(date)-Date.parse(h.date)<30*86400000);
+ const last=s=>history.filter(h=>h.code===s.code&&h.floor===s.floor&&h.date<=date).map(h=>h.date).sort().at(-1)??'';
+ const freq=s=>recent.filter(h=>h.floor===s.floor).length;
+ valid.sort((a,b)=>last(a.s).localeCompare(last(b.s))||freq(a.s)-freq(b.s)||digest([date,a.s.floor,a.s.code]).localeCompare(digest([date,b.s.floor,b.s.code])));
+ return valid[0].raw;
+}
+export function createCampaign(unit,date){
+ if(!validDate(date))throw Error('Cairo date required');
+ const s=snapshot(unit),p=s.plan.payments,down=p.find(x=>x.kind==='down_payment'),amounts=p.filter(x=>x.kind==='installment').map(x=>x.amountMinor);
+ const intro=intros[Math.floor(Date.parse(date)/86400000)%intros.length];
+ const lines=['🏢 CAIRO PLAZA | كايرو بلازا','',intro,'','🔶 الدور '+floors[s.floor],'','▪️ '+types[s.type],'- كود الوحدة: '+s.code+'.','- '+(s.outdoorArea?'المساحة الداخلية':'المساحة')+': '+area(s.area)+'.','- '+(s.outdoorArea?'سعر المتر الداخلي':'سعر المتر')+': '+money(s.pricePerMeterMinor)+'.',...(s.outdoorArea?['- المساحة الخارجية: '+area(s.outdoorArea)+'.','- سعر المتر الخارجي: '+money(s.outdoorPricePerMeterMinor)+'.']:[]),'- إجمالي السعر: '+money(s.totalMinor)+'.','','🔶 نظام السداد','','▪️ المقدم: '+money(down.amountMinor)+'.'];
+ if(amounts.length)lines.push('▪️ الأقساط: '+amounts.length+' قسط — '+(Math.min(...amounts)===Math.max(...amounts)?money(amounts[0]):'من '+money(Math.min(...amounts))+' إلى '+money(Math.max(...amounts)))+'.');
+ for(const x of p.filter(x=>['delivery','other'].includes(x.kind)))lines.push('▪️ '+(x.kind==='delivery'?'دفعة الاستلام':'دفعة إضافية')+': '+money(x.amountMinor)+' ('+x.dueDate+').');
+ lines.push('','📎 تفاصيل جدول السداد والرسم الهندسي حسب الأوفر المرفق.');
+ return {date,code:s.code,floor:s.floor,snapshot:s,snapshotHash:digest(s),post:lines.join('\n')};
+}
+export function verifyOffer(campaign,offer,current){
+ if(digest(snapshot(current))!==campaign.snapshotHash||offer?.snapshotHash!==campaign.snapshotHash||offer.contentType!=='application/pdf'||!(offer.bytes instanceof Uint8Array)||!Buffer.from(offer.bytes).subarray(0,5).equals(Buffer.from('%PDF-')))throw Error('Offer or current inventory differs from campaign; regenerate');
+ return {post:campaign.post,pdf:offer.bytes};
+}
