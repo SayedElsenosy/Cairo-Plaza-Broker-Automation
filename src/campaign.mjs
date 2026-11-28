@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {marketingCopy} from './marketing-copy.mjs';
 const floors={basement:'البيزمنت | Basement',ground:'الأرضي | Ground Floor',first:'الأول | First Floor',second:'الثاني | Second Floor',third:'الثالث | Third Floor',fourth:'الرابع | Fourth Floor',fifth:'الخامس | Fifth Floor',sixth:'السادس | Sixth Floor'};
 const types={shop:'محل تجاري',showroom:'معرض | Showroom',office:'مكتب إداري',restaurant:'مطعم / كافيه',clinic:'عيادة طبية'};
 const intros=['فرصة جديدة لشركائنا من شركات التسويق العقاري.','اختيار اليوم من الوحدات المتاحة بمشروع كايرو بلازا.','أوفر اليوم لشركائنا في التسويق العقاري.','وحدة جديدة ضمن اختياراتنا اليومية لشركاء النجاح.','تفاصيل فرصة اليوم في كايرو بلازا لشركات البروكر.'];
@@ -64,9 +65,9 @@ export function inventorySummary(units){
  return lines.join('\n').trim();
 }
 export function createDailyCampaign(unit,date,units){
- const c=createCampaign(unit,date),summary=inventorySummary(units);
+ const c=createCampaign(unit,date),summary=inventorySummary(units),copy=marketingCopy(date);
  const unitTitle='🔶 وحدة اليوم | تفاصيل الأوفر المرفق';
  const details=c.post.slice(c.post.indexOf('🔶 الدور '));
- return {...c,summaryHash:digest(summary),post:['🏢 CAIRO PLAZA | كايرو بلازا','',intros[Math.floor(Date.parse(date)/86400000)%intros.length],'ملخص الوحدات المتاحة حسب بيانات المشروع.','',summary,'',unitTitle,details].join('\n')};
+ return {...c,summaryHash:digest(summary),post:['🏢 CAIRO PLAZA | كايرو بلازا','',copy.opening,'ملخص الوحدات المتاحة حسب بيانات المشروع.','',summary,'',unitTitle,details,'',copy.closing,'الأسعار والإتاحات قابلة للتحديث؛ يرجى التأكيد قبل الحجز.'].join('\n')};
 }
 export function verifySummary(campaign,units){if(digest(inventorySummary(units))!==campaign.summaryHash)throw Error('Inventory summary changed; regenerate');}
