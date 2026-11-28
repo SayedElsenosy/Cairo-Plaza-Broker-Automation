@@ -6,7 +6,7 @@ state={'ok':True,'online':True,'linked':False,'qr':'data:image/png;base64,iVBORw
 for i in range(2,26):
  state['groups'].append({'id':str(i),'name':f'جروب تجريبي {i:02}','jid':f'{123456+i}@g.us','enabled':False,'permitted':False,'daily_time':'11:00:00','paused':True,'today_status':None,'test_status':None})
  state['directory'].append({'jid':f'{123456+i}@g.us','subject':f'جروب تجريبي {i:02}'})
-posts=[];root_posts=[];errors=[];authorized=True
+posts=[];root_posts=[];campaign_posts=[];queue_items=[];errors=[];authorized=True;save_failure=False;generate_failure=False
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True,channel='chrome')
  page=browser.new_page(viewport={'width':1280,'height':900})
@@ -21,6 +21,22 @@ with sync_playwright() as p:
     if b.get('action')=='settings':state['settings'].update(auto_enabled=b['auto'],manual_enabled=b['manual'],gap_min=b['min'],gap_max=b['max'],daily_limit=b['limit'])
     r.fulfill(json={'ok':True});return
    r.fulfill(json=state);return
+  if path=='/api/campaigns':
+   if not authorized:r.fulfill(status=401,json={'ok':False});return
+   if r.request.method=='GET':r.fulfill(json={'ok':True,'today':'2026-11-28','campaigns':queue_items});return
+   b=r.request.post_data_json;campaign_posts.append(b);action=b['action']
+   if action=='create':
+    item={'id':'100','name':b['name'],'start_date':b['startDate'],'status':'draft','version':0,'post':None};queue_items.append(item);r.fulfill(json={'ok':True,'item':dict(item)});return
+   item=queue_items[0]
+   if action=='open':r.fulfill(json={'ok':True,'item':dict(item)});return
+   if action=='generate':
+    if generate_failure:r.fulfill(status=503,json={'ok':False,'status':'source_or_generation_unavailable'});return
+    code='A' if not item.get('unit_code') else 'B';item.update(unit_code=code,floor='first',post='رسالة العميل للوحدة '+code,generated_on='2026-11-28',version=item['version']+1)
+    r.fulfill(json={'ok':True,'item':dict(item),'pdf':'JVBERi0xLjc='});return
+   if action=='save':
+    if save_failure:r.fulfill(status=503,json={'ok':False,'status':'save_unavailable'});return
+    item.update(name=b['name'],start_date=b['startDate'],status='scheduled',version=item['version']+1);r.fulfill(json={'ok':True,'item':dict(item)});return
+   if action=='cancel':item.update(status='cancelled',version=item['version']+1);r.fulfill(json={'ok':True});return
   if path.startswith('/api/'):
    if path=='/api/admin-dashboard' and r.request.method=='POST':
     b=r.request.post_data_json;root_posts.append(b)
@@ -90,20 +106,36 @@ with sync_playwright() as p:
  page.get_by_role('tab',name='الربط والمزامنة',exact=True).focus()
  page.keyboard.press('ArrowLeft')
  assert page.get_by_role('tab',name='إعدادات الإرسال',exact=True).get_attribute('aria-selected')=='true'
- page.get_by_role('link',name='الحملة اليومية',exact=True).click()
- page.locator('#campaign').wait_for(state='visible')
+ page.get_by_role('link',name='الحملات',exact=True).click()
+ page.locator('#campaign').wait_for(state='visible');page.locator('#new-campaign').click()
+ page.locator('#campaign-name').fill('حملة ديسمبر');page.locator('#campaign-start').fill('2026-12-02')
  page.locator('#refresh').click();page.get_by_text('رسالة العميل للوحدة A',exact=True).wait_for()
- page.locator('#refresh').click();page.get_by_text('رسالة العميل للوحدة B',exact=True).wait_for()
- assert root_posts[0]=={'action':'preview'}
- assert root_posts[1]['avoid']=={'code':'A','floor':'first'}
- page.locator('#prepare').click()
- page.get_by_text('تم اعتماد الحملة — 2026-11-28 — B',exact=True).wait_for()
- assert root_posts[2]['expectedUnit']=={'code':'B','floor':'first'}
- assert root_posts[2]['expectedDraft']['template']=='AI template B'
+ assert campaign_posts[0]['action']=='create' and campaign_posts[0]['startDate']=='2026-12-02'
+ assert page.locator('#download').is_enabled()
+ generate_failure=True;page.locator('#refresh').click()
+ page.get_by_text('تعذر الوصول لمصدر العروض أو توليد الرسالة. المعاينة السابقة محفوظة؛ أعد المحاولة.',exact=True).wait_for()
+ assert page.locator('#post').inner_text()=='رسالة العميل للوحدة A'
+ assert page.locator('#download').is_enabled()
+ generate_failure=False;page.locator('#refresh').click();page.get_by_text('رسالة العميل للوحدة B',exact=True).wait_for()
+ assert campaign_posts[-1]['avoid']=={'code':'A','floor':'first'}
+ save_failure=True;page.locator('#prepare').click()
+ page.get_by_text('تعذر حفظ الحملة الآن؛ المعاينة السابقة محفوظة ويمكن إعادة المحاولة.',exact=True).wait_for()
  assert page.locator('#post').inner_text()=='رسالة العميل للوحدة B'
+ assert page.locator('#download').is_enabled() and page.locator('#prepare').is_enabled()
+ save_failure=False;page.locator('#prepare').click()
+ page.get_by_text('تم حفظ الحملة. ستأخذ دورها بدءًا من 2026-12-02 على موعد البداية العام.',exact=True).wait_for()
+ assert not page.locator('#prepare').is_enabled()
+ assert queue_items[0]['status']=='scheduled'
+ page.set_viewport_size({'width':1280,'height':900});page.screenshot(path=str(repo.parent/'campaign-editor-desktop.png'),full_page=True,animations='disabled')
+ page.set_viewport_size({'width':390,'height':844});assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth');page.screenshot(path=str(repo.parent/'campaign-editor-mobile.png'),full_page=True,animations='disabled')
+ page.reload();page.wait_for_load_state('networkidle');page.get_by_role('button',name='فتح الحملة',exact=True).click();page.get_by_text('رسالة العميل للوحدة B',exact=True).wait_for()
+ assert page.locator('#post').inner_text()=='رسالة العميل للوحدة B'
+ assert page.locator('#campaign-start').input_value()=='2026-12-02'
+ assert not page.locator('#refresh').is_enabled()
+ page.locator('#cancel-campaign').click();page.get_by_text('تم إلغاء الجدولة قبل التنفيذ.',exact=True).wait_for()
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-panel').is_visible()
  assert not page.locator('#sender-qr').is_visible()
  assert not errors,errors
  browser.close()
-print('PASS: tabs, 25-group pagination/search/filter, single daily start, no group times, explicit group/settings/test requests, QR, authorization and mobile width; no unintended requests or JS errors')
+print('PASS: tabs, 25-group pagination/search/filter, single daily start, no group times, dated campaign create/generate/save/reopen/cancel, preserved previews on failures, QR, authorization and mobile width; no unintended requests or JS errors')

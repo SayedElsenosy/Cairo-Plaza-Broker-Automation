@@ -1,5 +1,5 @@
 (()=>{
-const $=id=>document.getElementById(id),titles={overview:'لوحة التحكم',campaign:'الحملة اليومية',whatsapp:'ربط الواتساب',groups:'الجروبات',history:'الحملات السابقة',settings:'الإعدادات'};
+const $=id=>document.getElementById(id),titles={overview:'لوحة التحكم',campaign:'الحملات',whatsapp:'ربط الواتساب',groups:'الجروبات',history:'الحملات السابقة',settings:'الإعدادات'};
 const links=[...document.querySelectorAll('#nav a')],tabs=[...document.querySelectorAll('#subtabs button')];let cur='';
 function pill(){const a=document.querySelector('#nav a.on'),p=$('pill');if(!a||!p)return;p.style.width=a.offsetWidth+'px';p.style.height=a.offsetHeight+'px';p.style.transform='translate('+a.offsetLeft+'px,'+a.offsetTop+'px)';}
 function tab(value){for(const b of tabs){const active=b.dataset.tab===value;b.classList.toggle('on',active);b.setAttribute('aria-selected',String(active));}for(const panel of document.querySelectorAll('#sender-panel > div[data-tab]')){const active=panel.dataset.tab===value;panel.classList.toggle('off',!active);panel.hidden=!active;}}

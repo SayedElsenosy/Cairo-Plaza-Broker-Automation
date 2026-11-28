@@ -107,3 +107,5 @@ nav a:focus-visible,button:focus-visible,summary:focus-visible,input:focus-visib
 #sender-directory{max-height:320px;overflow:auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}#sender-directory p{overflow-wrap:anywhere}
 .group-name{overflow-wrap:anywhere}input[type=time]{direction:ltr}.field{min-width:0}.group-row summary{min-width:0}.row-meta{flex-shrink:0}
 @media(max-width:600px){.toolbar{display:grid;grid-template-columns:minmax(0,1fr)}.toolbar input,.toolbar select{width:100%;min-width:0}.row-edit{display:none}.row-meta{gap:5px}.status-badge{font-size:10px;padding:3px 7px}.row-time{font-size:11px}.group-row summary{padding:12px}.group-name{font-size:13px}#sender-directory{grid-template-columns:1fr}}
+
+.campaign-list{display:grid;gap:12px;margin-block:18px}.campaign-list .line{gap:14px;flex-wrap:wrap;padding:16px;border-radius:18px;background:rgba(255,255,255,.65)}#campaign-editor hr{border:0;border-top:1px solid rgba(120,100,190,.2);margin-block:24px}#campaign-start{direction:ltr}

@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {createCampaign,inventorySummary} from './campaign.mjs';
+import {createCampaign} from './campaign.mjs';
 import {planCaption} from './payment-policy.mjs';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 // AI writes the prose and labels; numeric values stay bound to their verified field.
@@ -24,9 +24,6 @@ export function messageFacts(unit,date,units){
  const caption=planCaption(unit.plan);if(caption){add(unit.plan.months===80?'80 شهرًا':'5 سنوات','مدة التقسيط فقط، اكتب تقسيط أو سداد على قبل الرمز','تقسيط|سداد|على|مدة|خلال|نظام');if(unit.plan.months===60)add('5%','نسبة المقدم، اكتب مقدم قبل الرمز','مقدم');}
  for(const p of s.plan.payments.filter(p=>p.kind==='delivery'||p.kind==='other'))add((p.kind==='delivery'?'دفعة الاستلام':'دفعة إضافية')+' '+money(p.amountMinor)+(p.dueDate?' بتاريخ '+p.dueDate:''),'دفعة إضافية مطلوبة في وصف السداد');
  const required=facts.map(f=>f.id);
- // Other inventory is context, never a mandatory pasted catalog.
- const summary=inventorySummary(units).split(/\n\n+/).filter(Boolean);
- for(const [i,text] of summary.entries())facts.push({id:'S'+i,text:text.replace(/\n/g,'؛ ').replace(/[📍💳•]/gu,'').replace(/- /g,'').replace(/؛ +/g,'؛ ').trim(),hint:'لمحة اختيارية فقط، يمكن حذفها؛ لا تضف أكثر من واحدة'});
  return {facts,required,hash:hash(facts)};
 }
 export function renderMessage(template,catalog){

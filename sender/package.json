@@ -9,7 +9,7 @@
   "scripts": {
     "start": "node --env-file=.env src/index.mjs",
     "check": "node --env-file=.env src/check.mjs",
-    "test": "node --test test/scheduler.test.mjs",
+    "test": "node --test test/*.test.mjs",
     "reset-session": "node --env-file=.env src/reset-session.mjs --confirm-local-session-reset"
   },
   "dependencies": {

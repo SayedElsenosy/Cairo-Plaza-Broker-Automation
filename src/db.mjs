@@ -4,6 +4,7 @@ export async function checkDatabase(sql=database()){const rows=await sql`SELECT 
 export async function recentHistory(sql=database()){return sql`SELECT campaign_date::text AS date,unit_code AS code,floor FROM campaigns WHERE status IN ('prepared','approved') AND campaign_date >= CURRENT_DATE-365 ORDER BY campaign_date DESC`;}
 export async function savePrepared(c,sql=database()){
  if(!c||typeof c.post!=='string'||!c.pdf||!c.snapshotHash||!c.summaryHash||!c.snapshot?.plan?.id||!c.snapshot||c.snapshot.code!==c.code||c.snapshot.floor!==c.floor)throw Error('Verified campaign required');
+ if(c.queueId){const rows=await sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,post,payment_plan_id,summary_hash,queue_id) VALUES(${c.date},${c.code},${c.floor},${c.snapshotHash},${c.post},${c.snapshot.plan.id},${c.summaryHash},${c.queueId}::bigint) ON CONFLICT(campaign_date) DO NOTHING RETURNING id`;return {created:rows.length===1};}
  const rows=await sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,post,payment_plan_id,summary_hash) VALUES(${c.date},${c.code},${c.floor},${c.snapshotHash},${c.post},${c.snapshot.plan.id},${c.summaryHash}) ON CONFLICT(campaign_date) DO NOTHING RETURNING id`;
  return {created:rows.length===1};
 }

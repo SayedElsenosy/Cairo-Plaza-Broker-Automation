@@ -13,7 +13,7 @@ import {importDirectory} from '../../src/import-groups.mjs';
 export function sqlFor(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(sqlFor(tx)));return sql;}
 async function fixture(){
  const db=new PGlite();
- for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
+ for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
  const sql=sqlFor(db);await sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('test','123456@g.us',now(),true)`;
  await sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(1,'00:00',false)`;
  await sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('123456@g.us','test')`;
@@ -91,6 +91,8 @@ test('automatic preparation calls existing pipeline once; concurrent ticks do no
  await f.sql`UPDATE campaign_settings SET daily_time='00:00' WHERE id=1`;
  await f.sql`UPDATE wa_sender_settings SET auto_enabled=true WHERE id=1`;
  const c={...createDailyCampaign(offerFixture,cairoDate(),demoUnits),pdf:Buffer.from('%PDF-1.4')};let n=0;
+ await f.sql`INSERT INTO campaign_queue(name,start_date,status,unit_code,floor,payment_plan_id,snapshot,snapshot_hash,summary_hash,message_draft,post,generated_on,next_attempt_at) VALUES('saved',${cairoDate()}::date,'scheduled',${c.code},${c.floor},${c.snapshot.plan.id},${JSON.stringify(c.snapshot)}::jsonb,${c.snapshotHash},${c.summaryHash},${JSON.stringify({template:'reviewed',factsHash:'x'})}::jsonb,${c.post},${cairoDate()}::date,'2020-01-01')`;
+
  const scheduler=createScheduler({sql:f.sql,wa:{...f.wa,isLinked:()=>false},env:{},...f.pipeline,prepare:async()=>{n++;await new Promise(resolve=>setTimeout(resolve,20));return c;}});
  await Promise.all([scheduler.tick(),scheduler.tick()]);assert.equal(n,1);assert.ok(await f.sql`SELECT id FROM campaigns`);
  await scheduler.tick();assert.equal(n,1);

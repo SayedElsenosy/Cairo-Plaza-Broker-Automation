@@ -1,6 +1,7 @@
+import {activateNextScheduled} from '../../src/campaign-queue.mjs';
 import {randomBytes} from 'node:crypto';
 import {cairoDate,createOfferClient,prepareDaily,restoreCampaign} from '../../src/offer-client.mjs';
-import {recentHistory,savePrepared,readCampaign} from '../../src/db.mjs';
+import {readCampaign} from '../../src/db.mjs';
 import {allowed,cairoTime,gapMs} from './policy.mjs';
 
 // Sending failures are ambiguous: WhatsApp may have accepted the message before
@@ -28,19 +29,15 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
    const at=now(),date=cairoDate(at),clock=cairoTime(at),settings=await configuration();
    await sql`UPDATE wa_jobs SET status='expired',updated_at=now() WHERE campaign_date<${date}::date AND status IN ('pending','retry','preparing')`;
    if(settings.auto_enabled&&clock>=settings.daily_time.slice(0,5)&&at.getTime()-lastPrepareFail>=15*60000){
-    if(!await readCampaign(date,sql))try{
-     const history=await recentHistory(sql),source=client(),c=await prepare(source,{date,history});
-     await sql`UPDATE wa_link_state SET copy_engine=${c.messageEngine||'template'},copy_detail=${c.messageEngine?'verified_full_message':'not_configured'},copy_checked_at=now() WHERE id=1`;
-     // Preserve the shared selection pipeline, but never auto-publish its fallback
-     // if every remaining unit was already used in the last 30 days.
-     if(history.some(h=>h.code===c.code&&h.floor===c.floor&&h.date<date&&Date.parse(date)-Date.parse(h.date)<30*86400000))throw Error('No non-repeated candidate');
-     const fresh=await configuration();if(fresh.auto_enabled&&cairoDate(now())===date)await savePrepared(c,sql);
-    }catch{lastPrepareFail=at.getTime();console.error('campaign_preparation_failed');}
+    const result=await activateNextScheduled({sql,client:client(),date,now,prepare});
+    if(result.status==='retry')lastPrepareFail=at.getTime();
+
    }
    if(!wa.isLinked())return;
    const commands=await sql`SELECT id FROM wa_commands WHERE done_at IS NULL ORDER BY id LIMIT 1`;
    if(commands.length){try{await wa.refreshGroups();await sql`UPDATE wa_commands SET done_at=now(),result='ok' WHERE id=${commands[0].id}`;}catch{await sql`UPDATE wa_commands SET done_at=now(),result='failed' WHERE id=${commands[0].id}`;}}
-   if(settings.auto_enabled)await sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid)
+   const active=await readCampaign(date,sql);
+   if(settings.auto_enabled&&active&&['prepared','approved'].includes(active.status))await sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid)
     SELECT g.id,${date}::date,'auto',g.provider_group_id FROM broker_groups g
     JOIN broker_group_schedule_drafts s ON s.group_id=g.id
     JOIN whatsapp_group_directory d ON d.jid=g.provider_group_id AND d.active CROSS JOIN campaign_settings c
