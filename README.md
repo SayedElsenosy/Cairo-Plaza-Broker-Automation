@@ -6,4 +6,4 @@ See [Arabic setup and limitations](sender/README.ar.md). Apply migration 008 aft
 
 Run `npm test` from this directory. For the sender, install with `npm ci --ignore-scripts --prefix sender` and run `npm test --prefix sender`. Keep this entire project on the sender machine because it imports the shared `src` pipeline. No incoming HTTP service is started by sender.
 
-This delivery has passed local tests only. Live WhatsApp pairing, source-token provisioning, Neon production migration, deployment of these new changes, and actual message receipt have not been performed. Never interpret a passed mock test as a connected account.
+Deployment verified on 2026-11-28: migration 008 applied to the existing Neon production database, dashboard published to its existing Vercel project, scoped sender-token update deployed to the existing Offer Generator Worker, and the local sender is running with automatic and manual sending disabled. Live plans and inventory reads passed. QR generation was observed; WhatsApp account pairing and actual message delivery remain unverified until the owner scans the QR. Never interpret a generated QR as a connected account.
