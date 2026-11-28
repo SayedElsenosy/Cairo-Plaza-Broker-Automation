@@ -12,12 +12,14 @@ export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
   return res;
  }
  return {
-  async inventory(date){const r=await call('/api/broker/v1/inventory?date='+encodeURIComponent(date));const j=await r.json();if(j.date!==date||!Array.isArray(j.units))throw Error('Invalid inventory envelope');return j.units;},
+  async plans(){const r=await call('/api/broker/v1/plans');const j=await r.json();if(!Array.isArray(j.plans)||!j.plans.every(p=>typeof p.id==='string'&&typeof p.name==='string'&&Number.isInteger(p.months)))throw Error('Invalid payment plans');return j.plans;},
+  async inventory(date,planId){const params=new URLSearchParams({date});if(planId)params.set('planId',planId);const r=await call('/api/broker/v1/inventory?'+params);const j=await r.json();if(j.date!==date||!Array.isArray(j.units))throw Error('Invalid inventory envelope');return j.units;},
   async pdf(c){const r=await call('/api/broker/v1/offer',{date:c.date,code:c.code,floor:c.floor,planId:c.snapshot.plan.id,snapshotHash:c.snapshotHash});return {snapshotHash:r.headers.get('x-offer-snapshot-sha256'),contentType:r.headers.get('content-type')?.split(';')[0],bytes:new Uint8Array(await r.arrayBuffer())};}
  };
 }
-export async function prepareDaily(client,{date=cairoDate(),history=[]}={}){
- const units=await client.inventory(date),chosen=chooseUnit(units,history,date),c=createDailyCampaign(chosen,date,units),pdf=await client.pdf(c),fresh=await client.inventory(date);
+export async function prepareDaily(client,{date=cairoDate(),history=[],planId}={}){
+ const units=await client.inventory(date,planId),chosen=chooseUnit(units,history,date),c=createDailyCampaign(chosen,date,units),pdf=await client.pdf(c),fresh=await client.inventory(date,planId);
+ if(planId&&c.snapshot.plan.id!==planId)throw Error('Payment plan differs from selection');
  const matching=fresh.filter(u=>u.code===c.code&&u.floor===c.floor&&u.plan?.id===c.snapshot.plan.id);
  if(matching.length!==1)throw Error('Unit or payment plan no longer unique and available');
  verifySummary(c,fresh);
