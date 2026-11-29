@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {PGlite} from '@electric-sql/pglite';
+import {readFile} from 'node:fs/promises';
+import {runCloud,directDatabaseUrl} from '../src/cloud-runner.mjs';
+import {cairoDate} from '../../src/offer-client.mjs';
+async function fixture(){
+ const pg=new PGlite();
+ for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety']){
+  await pg.exec(await readFile(new URL('../../db/'+name+'.sql',import.meta.url),'utf8'));
+ }
+ function tag(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(tag(tx)));return sql;}
+ const sql=tag(pg);return {pg,sql,db:{sql,heartbeat:async()=>{}}};
+}
+test('rejects pooled URL without exposing credentials',()=>{
+ assert.equal(directDatabaseUrl('postgres://u:private@ep-one.neon.tech/db'),'postgres://u:private@ep-one.neon.tech/db');
+ assert.throws(()=>directDatabaseUrl('postgres://u:private@ep-one-pooler.neon.tech/db'),e=>!e.message.includes('private'));
+ assert.throws(()=>directDatabaseUrl('https://example.com'));
+});
+test('dry-run and idle paths never construct a WhatsApp connection; expired QR is erased',async()=>{
+ const f=await fixture();try{
+ await f.sql`UPDATE wa_link_state SET qr_data_url='private',qr_expires_at=now()-interval '1 minute'`;
+ const makeWhatsApp=()=>{throw Error('must never connect')};
+ assert.equal(await runCloud({db:f.db,env:{},makeWhatsApp}),'dry_run_idle');
+ assert.equal(await runCloud({db:f.db,env:{SENDER_SEND_ENABLED:'true'},dryRun:false,makeWhatsApp}),'idle');
+ const [r]=await f.sql`SELECT qr_data_url,cloud_success_at FROM wa_link_state`;
+ assert.equal(r.qr_data_url,null);assert.ok(r.cloud_success_at);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts`)[0].n,0);
+ }finally{await f.pg.close();}
+});
+test('one invocation processes one mocked group, persists pacing and always closes',async()=>{
+ const f=await fixture();try{
+ for(const jid of ['123456@g.us','234567@g.us']){
+  const [g]=await f.sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES(${jid},${jid},now(),true) RETURNING id`;
+  await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES(${jid},'synthetic')`;
+  await f.sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid) VALUES(${g.id},${cairoDate()},'test',${jid})`;
+ }
+ await f.sql`UPDATE wa_sender_settings SET manual_enabled=true`;
+ let sends=0,stops=0,starts=0;
+ const makeWhatsApp=async()=>({start:async()=>{starts++},stop:async()=>{stops++},isLinked:()=>true,assertGroup:async()=>{},refreshGroups:async()=>{},send:async()=>{sends++;return {key:{id:'mock-receipt'}}}});
+ assert.equal(await runCloud({db:f.db,env:{},makeWhatsApp}),'dry_run_due');assert.equal(starts,0);
+ assert.equal(await runCloud({db:f.db,env:{},dryRun:false,makeWhatsApp}),'send_disabled');assert.equal(starts,0);
+ assert.equal(await runCloud({db:f.db,env:{SENDER_SEND_ENABLED:'true'},dryRun:false,makeWhatsApp}),'sent');
+ assert.equal(sends,1);assert.equal(stops,1);
+ const [r]=await f.sql`SELECT next_send_at FROM wa_link_state`;
+ assert.ok(new Date(r.next_send_at)-Date.now()>9*60000);
+ assert.equal(await runCloud({db:f.db,env:{SENDER_SEND_ENABLED:'true'},dryRun:false,makeWhatsApp}),'idle');
+ assert.equal(starts,1);
+ }finally{await f.pg.close();}
+});
+test('link and failed connections clear QR and close even when waiting fails',async()=>{
+ const f=await fixture();try{
+ let stops=0;
+ const makeWhatsApp=async()=>({start:async()=>{},stop:async()=>{stops++},isLinked:()=>false});
+ await assert.rejects(()=>runCloud({db:f.db,env:{},mode:'link',dryRun:false,makeWhatsApp,wait:async()=>{throw Error('mock timeout')}}));
+ assert.equal(stops,1);
+ assert.equal((await f.sql`SELECT cloud_result FROM wa_link_state`)[0].cloud_result,'failed');
+ }finally{await f.pg.close();}
+});

@@ -1,0 +1,44 @@
+name: Send one due group
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Inspect only; never connect or send
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: broker-whatsapp-session
+  cancel-in-progress: false
+jobs:
+  send:
+    # Never spend private-repository minutes on the five-minute schedule.
+    if: github.event.repository.private == false && vars.BROKER_CLOUD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+      OFFER_API_BASE_URL: ${{ vars.OFFER_API_BASE_URL }}
+      OFFER_API_TOKEN: ${{ secrets.OFFER_API_TOKEN }}
+      SENDER_SEND_ENABLED: ${{ vars.BROKER_SEND_ENABLED }}
+      REQUEST_LIVE: ${{ (github.event_name == 'schedule' || inputs.dry_run == false) && vars.BROKER_SEND_ENABLED == 'true' }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --omit=dev
+      - run: npm ci --ignore-scripts --omit=dev --prefix sender
+      - name: Inspect or process one group
+        run: |
+          if [ "$REQUEST_LIVE" = "true" ]; then
+            node sender/src/cloud.mjs --send
+          else
+            node sender/src/cloud.mjs --dry-run
+          fi

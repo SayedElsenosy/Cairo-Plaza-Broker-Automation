@@ -10,16 +10,21 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
   if(req.method==='POST'&&!safeOrigin(req))return res.status(403).json({ok:false});
   const sql=dbFactory();if(!await authorize(req,sql))return res.status(401).json({ok:false});
   if(req.method==='GET'){
+   await sql`UPDATE wa_link_state SET qr_data_url=NULL,qr_expires_at=NULL WHERE id=1 AND qr_expires_at<=now()`;
    const [settings]=await sql`SELECT w.auto_enabled,w.manual_enabled,w.gap_min,w.gap_max,w.daily_limit,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1`;
-   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at,copy_engine,copy_detail,copy_checked_at FROM wa_link_state WHERE id=1`;
+   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at,copy_engine,copy_detail,copy_checked_at,cloud_run_at,cloud_success_at,cloud_result,cloud_mode FROM wa_link_state WHERE id=1`;
    const online=Boolean(wa?.heartbeat_at&&Date.now()-new Date(wa.heartbeat_at).getTime()<60000);
    const directory=await sql`SELECT jid,subject,updated_at FROM whatsapp_group_directory WHERE active ORDER BY subject`;
    const [sync]=await sql`SELECT count(*) FILTER(WHERE done_at IS NULL)::int AS pending,max(done_at) AS last_completed FROM wa_commands`;
    const groups=await sql`SELECT g.id::text,g.name,g.enabled,g.provider_group_id AS jid,g.permission_verified_at IS NOT NULL AS permitted,s.paused,
     (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.campaign_date=${cairoDate()}::date AND j.kind='auto' ORDER BY id DESC LIMIT 1) AS today_status,
-    (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.kind='test' ORDER BY id DESC LIMIT 1) AS test_status
+    (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.kind='test' ORDER BY id DESC LIMIT 1) AS test_status,
+    (SELECT error FROM wa_jobs j WHERE j.group_id=g.id AND j.campaign_date=${cairoDate()}::date ORDER BY id DESC LIMIT 1) AS last_error
     FROM broker_groups g LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id ORDER BY g.name LIMIT 500`;
-   return res.status(200).json({ok:true,settings,copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,directory,groups,sync});
+   const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
+   const cloud={last_run:wa?.cloud_run_at,last_success:wa?.cloud_success_at,result:wa?.cloud_result,mode:wa?.cloud_mode,
+    stale:Boolean(settings.auto_enabled&&clock>=settings.daily_time.slice(0,5)&&(!wa?.cloud_success_at||Date.now()-new Date(wa.cloud_success_at)>20*60000))};
+   return res.status(200).json({ok:true,settings,cloud,copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,directory,groups,sync});
   }
   const b=req.body||{};
   if(b.action==='import-groups')return res.status(200).json({ok:true,...await importDirectory(sql)});
@@ -36,12 +41,14 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
    if(!validId(b.groupId)||typeof b.paused!=='boolean'||typeof b.enabled!=='boolean'||typeof b.permitted!=='boolean'||(b.jid!==null&&!validJid(b.jid))||b.enabled&&(!b.jid||!b.permitted))return res.status(400).json({ok:false,status:'invalid_group'});
    // A single SQL statement makes the mapping, permission, and schedule atomic.
    const rows=await sql`WITH changed AS (
-    UPDATE broker_groups SET provider_group_id=${b.jid},permission_verified_at=CASE WHEN ${b.permitted} AND ${b.jid}::text IS NOT NULL THEN COALESCE(permission_verified_at,now()) ELSE NULL END,enabled=${b.enabled}
+    UPDATE broker_groups SET provider_group_id=${b.jid},
+    permission_verified_at=CASE WHEN provider_group_id IS DISTINCT FROM ${b.jid}::text THEN NULL WHEN ${b.permitted} AND ${b.jid}::text IS NOT NULL THEN COALESCE(permission_verified_at,now()) ELSE NULL END,
+    enabled=CASE WHEN provider_group_id IS DISTINCT FROM ${b.jid}::text THEN false ELSE ${b.enabled} END
     WHERE id=${b.groupId}::bigint AND (${b.jid}::text IS NULL OR EXISTS(SELECT 1 FROM whatsapp_group_directory WHERE jid=${b.jid} AND active)) RETURNING id),
     remapped AS (UPDATE wa_jobs j SET jid=${b.jid},updated_at=now() FROM changed c
      WHERE j.group_id=c.id AND ${b.jid}::text IS NOT NULL AND j.status IN ('pending','retry')
      AND NOT EXISTS(SELECT 1 FROM wa_attempts a WHERE a.job_id=j.id AND a.network_started) RETURNING j.id)
-    INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) SELECT id,'00:00'::time,${b.paused} FROM changed ON CONFLICT(group_id) DO UPDATE SET paused=EXCLUDED.paused,updated_at=now() RETURNING group_id`;
+    INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) SELECT id,'11:00'::time,${b.paused} FROM changed ON CONFLICT(group_id) DO UPDATE SET paused=EXCLUDED.paused,updated_at=now() RETURNING group_id`;
    return res.status(rows.length?200:400).json({ok:rows.length===1});
   }
   if(b.action==='test'){

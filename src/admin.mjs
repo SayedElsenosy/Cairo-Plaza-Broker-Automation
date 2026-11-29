@@ -10,5 +10,11 @@ export function same(a,b){return valid(a)&&valid(b)&&timingSafeEqual(Buffer.from
 export function cookie(req,name){const v=(req.headers.cookie||'').split(';').map(x=>x.trim()).filter(x=>x.startsWith(name+'='));return v.length===1?v[0].slice(name.length+1):'';}
 export function setCookie(name,value,age){return name+'='+value+'; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age='+age;}
 export async function admin(req,sql=database()){const v=cookie(req,'__Host-broker_session');if(!valid(v))return false;const r=await sql`SELECT 1 FROM broker_admin_sessions WHERE token_hash=${hash(v)} AND expires_at>now()`;return r.length===1;}
-export function safeOrigin(req){return req.headers.origin===site;}
+export function safeOrigin(req){
+ try{
+  const configured=new URL(process.env.APP_ORIGIN||site);
+  if(configured.protocol!=='https:'||configured.username||configured.password||configured.pathname!=='/'||configured.search||configured.hash)return false;
+  return req.headers.origin===configured.origin;
+ }catch{return false;}
+}
 export function privateHeaders(res){res.setHeader('Cache-Control','private, no-store');res.setHeader('Referrer-Policy','no-referrer');res.setHeader('X-Content-Type-Options','nosniff');}

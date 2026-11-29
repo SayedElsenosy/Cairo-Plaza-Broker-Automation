@@ -10,10 +10,11 @@ import {createSenderDashboard} from '../../api/sender-dashboard.mjs';
 import {createDailyCampaign} from '../../src/campaign.mjs';
 import {fixture as offerFixture,demoUnits} from '../../src/fixture.mjs';
 import {importDirectory} from '../../src/import-groups.mjs';
+import {syncDirectory} from '../src/group-directory.mjs';
 export function sqlFor(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(sqlFor(tx)));return sql;}
 async function fixture(){
  const db=new PGlite();
- for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
+ for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql','012_cloud_sender.sql','013_sender_safety.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
  const sql=sqlFor(db);await sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('test','123456@g.us',now(),true)`;
  await sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(1,'00:00',false)`;
  await sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('123456@g.us','test')`;
@@ -138,7 +139,7 @@ test('one campaign start gates every group, ignores legacy times and rechecks ti
  const scheduler=createScheduler({sql:f.sql,wa:f.wa,env:{},...f.pipeline,now:()=>at});
  await scheduler.tick();assert.equal(f.counts().sends,0);assert.equal((await f.sql`SELECT count(*)::int n FROM wa_jobs`)[0].n,0);
  await f.sql`UPDATE campaign_settings SET daily_time='12:00'`;
- await f.sql`UPDATE wa_link_state SET next_send_at=now()-interval '1 day'`;
+ await f.sql`UPDATE wa_link_state SET next_send_at='2020-01-01'`;
  await f.sql`UPDATE broker_group_schedule_drafts SET daily_time='23:59'`;
  await f.sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('second','234567@g.us',now(),true)`;
  await f.sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(2,'00:01',false)`;
@@ -147,9 +148,53 @@ test('one campaign start gates every group, ignores legacy times and rechecks ti
  assert.equal((await f.sql`SELECT count(*)::int n FROM wa_jobs`)[0].n,2);
  await scheduler.tick();assert.equal(f.counts().sends,1);
  // Move the common start while live preflight is running: do not send.
- await f.sql`UPDATE wa_link_state SET next_send_at=now()-interval '1 day'`;
+ await f.sql`UPDATE wa_link_state SET next_send_at='2020-01-01'`;
  f.wa.assertGroup=async()=>{await f.sql`UPDATE campaign_settings SET daily_time='23:59'`;};
  await scheduler.tick();assert.equal(f.counts().sends,1);
  assert.equal((await f.sql`SELECT status FROM wa_jobs WHERE group_id=2`)[0].status,'pending');
+ }finally{await f.db.close();}
+});
+
+test('changing mapped group always revokes old permission even if request claims permission',async()=>{
+ const f=await fixture();try{
+ await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('234567@g.us','other')`;
+ const h=createSenderDashboard({dbFactory:()=>f.sql,authorize:async()=>true});
+ const call=async body=>{const r=response();await h({method:'POST',headers:{origin:'https://cairo-plaza-broker-automation.vercel.app'},body},r);return r;};
+ const body={action:'group',groupId:'1',jid:'234567@g.us',paused:false,enabled:true,permitted:true};
+ assert.equal((await call(body)).statusCode,200);
+ let [g]=await f.sql`SELECT enabled,permission_verified_at,provider_group_id FROM broker_groups WHERE id=1`;
+ assert.equal(g.provider_group_id,body.jid);assert.equal(g.enabled,false);assert.equal(g.permission_verified_at,null);
+ assert.equal((await call(body)).statusCode,200);
+ [g]=await f.sql`SELECT enabled,permission_verified_at FROM broker_groups WHERE id=1`;
+ assert.equal(g.enabled,true);assert.ok(g.permission_verified_at);
+ }finally{await f.db.close();}
+});
+test('empty and sharply partial group sync preserve existing groups; full sync may deactivate missing',async()=>{
+ const f=await fixture();try{
+ const groups=Array.from({length:5},(_,i)=>({id:String(123456+i)+'@g.us',subject:'synthetic '+i}));
+ await syncDirectory(f.sql,groups);
+ assert.equal((await syncDirectory(f.sql,[])).partial,true);
+ assert.equal((await syncDirectory(f.sql,groups.slice(0,1))).partial,true);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM whatsapp_group_directory WHERE active`)[0].n,5);
+ assert.equal((await syncDirectory(f.sql,groups.slice(0,4))).partial,false);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM whatsapp_group_directory WHERE active`)[0].n,4);
+ }finally{await f.db.close();}
+});
+test('preflight failures stop after three attempts across restarts and expose a safe reason',async()=>{
+ const f=await fixture();try{
+ await f.sql`UPDATE wa_sender_settings SET manual_enabled=true`;
+ await f.sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid) VALUES(1,${cairoDate()},'test','123456@g.us')`;
+ f.wa.assertGroup=async()=>{throw Error('group_not_writable')};
+ for(let i=0;i<4;i++){
+  const s=createScheduler({sql:f.sql,wa:f.wa,env:{},...f.pipeline});await s.initialize();await s.tick();
+  await f.sql`UPDATE wa_jobs SET retry_at=now()-interval '1 minute'`;
+ }
+ const [j]=await f.sql`SELECT status,preflight_failures,error FROM wa_jobs`;
+ assert.equal(j.status,'failed');assert.equal(j.preflight_failures,3);assert.match(j.error,/غير قادر/);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts`)[0].n,3);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts WHERE network_started`)[0].n,0);
+ assert.equal(f.counts().sends,0);
+ const h=createSenderDashboard({dbFactory:()=>f.sql,authorize:async()=>true}),r=response();await h({method:'GET',headers:{}},r);
+ assert.equal(r.data.groups[0].today_status,null);assert.equal(r.data.groups[0].last_error,j.error);
  }finally{await f.db.close();}
 });

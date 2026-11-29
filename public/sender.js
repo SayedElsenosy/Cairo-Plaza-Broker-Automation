@@ -2,7 +2,7 @@
  const $=id=>document.getElementById('sender-'+id),api='/api/sender-dashboard',pageSize=12;
  let data=null,running=false,page=1,settingsDirty=false;const drafts=new Map(),opened=new Set();
  const notice=text=>$('notice').textContent=text;
- const states={sent:'قبل واتساب الرسالة',retry:'إعادة بعد ٣٠ دقيقة',pending:'في الانتظار',preparing:'جاري التحقق',sending:'جاري الإرسال',uncertain:'نتيجة غير مؤكدة — راجع واتساب',expired:'انتهى اليوم'};
+ const states={sent:'قبل واتساب الرسالة',retry:'إعادة بعد ٣٠ دقيقة',failed:'توقف التحقق بعد ٣ محاولات — راجع السبب',pending:'في الانتظار',preparing:'جاري التحقق',sending:'جاري الإرسال',uncertain:'نتيجة غير مؤكدة — راجع واتساب',expired:'انتهى اليوم'};
  async function post(body){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.status||'failed');return d;}
  function element(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el;}
  function input(type,value,label){const el=element('input');el.type=type;if(type==='checkbox')el.checked=value;else el.value=value;el.setAttribute('aria-label',label);return el;}
@@ -31,10 +31,12 @@
    const controls=element('div','permission-controls');controls.append(labeled('تفعيل الجروب',enable),labeled('أؤكد أن الجروب يسمح بنشر العروض',permit),labeled('إيقاف الجدولة مؤقتًا',pause));
    const save=element('button','',drafts.has(g.id)?'حفظ التعديلات':'حفظ الجروب');
    const read=()=>({jid:select.value||null,paused:pause.checked,enabled:enable.checked,permitted:permit.checked});
+   select.addEventListener('change',()=>{permit.checked=false;enable.checked=false;drafts.set(g.id,read());save.textContent='حفظ التعديلات';notice('تغيير الجروب يلغي تصريحه وتفعيله. احفظ الربط الجديد أولًا ثم أكد تصريح النشر له.');});
    form.addEventListener('input',()=>{drafts.set(g.id,read());save.textContent='حفظ التعديلات';});
    save.onclick=async()=>{save.disabled=true;try{await post({action:'group',groupId:g.id,...read()});drafts.delete(g.id);notice('تم حفظ إعدادات '+g.name);await load();renderGroups();}catch{notice('تعذر الحفظ؛ راجع الجروب وتصريح النشر وعدم ربطه باسم آخر.');}finally{save.disabled=false;}};
    const test=element('button','secondary','إرسال اختبار فعلي');test.disabled=!g.enabled||!g.permitted||!data.settings.manual_enabled||!data.linked;test.onclick=async()=>{test.disabled=true;try{await post({action:'test',groupId:g.id});notice('تم طلب اختبار لـ '+g.name+'؛ يخضع للفاصل والحد اليومي.');await load();}catch{notice('الاختبار متوقف أو هناك اختبار في الانتظار.');}finally{test.disabled=!g.enabled||!g.permitted||!data.settings.manual_enabled||!data.linked;}};
    const actions=element('div','group-actions');actions.append(save,test);const note=element('p','group-state-note','حملة اليوم: '+(states[g.today_status]||'لم يتم الإرسال')+' · آخر اختبار: '+(states[g.test_status]||'لا يوجد'));
+   if(g.last_error)note.textContent+=' · سبب التوقف: '+g.last_error;
    form.append(field('جروب واتساب المرتبط',select),controls,note,actions);row.append(summary,form);$('groups').append(row);
   }
  }
@@ -43,6 +45,11 @@
   try{
    const r=await fetch(api,{cache:'no-store'});if(r.status===401){$('panel').hidden=true;$('qr').hidden=true;$('qr').removeAttribute('src');return;}if(!r.ok)throw Error();data=await r.json();const d=data;$('panel').hidden=false;$('copy-state').textContent=d.copy?.detail==='verified_full_message'?'الرسالة كاملة من صياغة الذكاء الاصطناعي — آخر توليد ناجح.':'صياغة الرسالة بالكامل بالذكاء الاصطناعي؛ بانتظار توليد حملة بالنظام الجديد.';
    $('state').textContent=d.linked?'واتساب متصل · النشر التلقائي '+(d.settings.auto_enabled?'مفعل':'متوقف'):d.online?'خدمة الربط تعمل · واتساب غير متصل':'خدمة الربط متوقفة أو لا تستجيب';
+   if(d.cloud?.last_run){
+    if(!d.online)$('state').textContent='عامل GitHub · النشر التلقائي '+(d.settings.auto_enabled?'مفعل':'متوقف');
+    $('state').textContent+=' · آخر تشغيل ناجح: '+(d.cloud.last_success?new Date(d.cloud.last_success).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'لا يوجد')+(d.cloud.mode==='dry-run'?' (فحص بدون إرسال)':'');
+   }
+   if(d.cloud?.stale)$('state').textContent+=' · تنبيه: مر أكثر من ٢٠ دقيقة بدون تشغيل ناجح أثناء وقت النشر؛ راجع GitHub Actions.';
    if(d.qr&&/^data:image\/png;base64,/.test(d.qr)){$('qr').src=d.qr;$('qr').hidden=false;}else{$('qr').hidden=true;$('qr').removeAttribute('src');}
    $('sync').textContent='الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' · جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' · آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');
    $('directory').replaceChildren();for(const w of d.directory)$('directory').append(element('p','',w.subject));$('import').disabled=!d.directory.length;

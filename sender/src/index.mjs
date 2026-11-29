@@ -16,7 +16,7 @@ await db.sql`UPDATE wa_link_state SET linked=false,qr_data_url=NULL,qr_expires_a
 wa=createWhatsApp({sql:db.sql,key:env.SESSION_ENCRYPTION_KEY,fatal});
 const scheduler=createScheduler({sql:db.sql,wa,env,guard:()=>db.heartbeat()});await scheduler.initialize();
 await wa.start();
-heartbeat=setInterval(async()=>{try{await db.heartbeat();await db.sql`UPDATE wa_link_state SET heartbeat_at=now() WHERE id=1`;}catch{fatal('database_unavailable');}},15000);
+heartbeat=setInterval(async()=>{try{await db.heartbeat();await db.sql`UPDATE wa_link_state SET heartbeat_at=now(),qr_data_url=CASE WHEN qr_expires_at<=now() THEN NULL ELSE qr_data_url END,qr_expires_at=CASE WHEN qr_expires_at<=now() THEN NULL ELSE qr_expires_at END WHERE id=1`;}catch{fatal('database_unavailable');}},15000);
 loop=setInterval(()=>scheduler.tick().catch(()=>fatal('scheduler_database_error')),15000);
 await scheduler.tick();
 console.log('Sender running. Scan the QR in the authenticated dashboard. No HTTP listener.');

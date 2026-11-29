@@ -2,6 +2,7 @@ import makeWASocket,{DisconnectReason,makeCacheableSignalKeyStore,Browsers} from
 import QRCode from 'qrcode';
 import pino from 'pino';
 import {useDbAuthState} from './auth-state.mjs';
+import {syncDirectory} from './group-directory.mjs';
 export function createWhatsApp({sql,key,fatal}){
  const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth,groupTimer;
  let events=Promise.resolve();
@@ -10,10 +11,12 @@ export function createWhatsApp({sql,key,fatal}){
  async function refreshGroups(){
   if(!linked)throw Error('whatsapp_disconnected');
   const groups=Object.values(await sock.groupFetchAllParticipating());
-  await sql.transaction(async db=>{await db`UPDATE whatsapp_group_directory SET active=false`;for(const g of groups){if(!g.id?.endsWith('@g.us'))continue;await db`INSERT INTO whatsapp_group_directory(jid,subject,participants,active) VALUES(${g.id},${g.subject||g.id},${g.participants?.length||0},true) ON CONFLICT(jid) DO UPDATE SET subject=EXCLUDED.subject,participants=EXCLUDED.participants,active=true,updated_at=now()`;}});
+  const result=await syncDirectory(sql,groups);
+  await sql`UPDATE wa_link_state SET directory_synced_at=now() WHERE id=1`;
+  if(result.partial)console.error('group_sync_partial_directory_preserved');
   return groups.length;
  }
- const periodic=setInterval(()=>{if(linked&&!stopped)scheduleGroupRefresh();},10*60000);
+ const periodic=setInterval(()=>{if(linked&&!stopped)scheduleGroupRefresh();},45*60000);
  function scheduleGroupRefresh(){if(groupTimer||stopped)return;groupTimer=setTimeout(()=>{groupTimer=null;enqueue(async()=>{if(linked)try{await refreshGroups();}catch{console.error('group_sync_failed_will_retry');}});},3000);}
  async function assertGroup(jid){
   if(!linked||!sock)throw Error('whatsapp_disconnected');
@@ -36,7 +39,13 @@ export function createWhatsApp({sql,key,fatal}){
    enqueue(async()=>{
     if(current!==sock||stopped)return;
     if(u.qr)await publish('scan_qr',await QRCode.toDataURL(u.qr,{width:320,margin:2}));
-    if(u.connection==='open'){linked=true;retry=0;await publish('connected');await refreshGroups();}
+    if(u.connection==='open'){
+     linked=true;retry=0;await auth.saveCreds();await publish('connected');
+     // Cloud runs reconnect often; refresh automatically at most every 45 min.
+     const [s]=await sql`SELECT directory_synced_at FROM wa_link_state WHERE id=1`;
+     if(!s?.directory_synced_at||Date.now()-new Date(s.directory_synced_at)>45*60000)
+      try{await refreshGroups();}catch{console.error('group_sync_failed_will_retry');}
+    }
     if(u.connection==='close'){
      const code=u.lastDisconnect?.error?.output?.statusCode;
      await publish(code===DisconnectReason.loggedOut?'logged_out':'disconnected');

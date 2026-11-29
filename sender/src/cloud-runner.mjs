@@ -1,0 +1,74 @@
+import {dueJob,createScheduler} from './scheduler.mjs';
+
+export function directDatabaseUrl(value){
+ let url;try{url=new URL(value);}catch{throw Error('DATABASE_URL must be a direct PostgreSQL URL');}
+ if(!['postgres:','postgresql:'].includes(url.protocol)||url.hostname.includes('-pooler'))
+  throw Error('A direct Neon DATABASE_URL is required; -pooler is forbidden');
+ return value;
+}
+export async function purgeQr(sql){
+ await sql`UPDATE wa_link_state SET qr_data_url=NULL,qr_expires_at=NULL WHERE id=1 AND qr_expires_at<=now()`;
+}
+export async function waitLinked(wa,{timeoutMs=90000,signal,sleep=ms=>new Promise(r=>setTimeout(r,ms))}={}){
+ const until=Date.now()+timeoutMs;
+ while(!wa.isLinked()){
+  if(signal?.aborted)throw Error('worker_stopped');
+  if(Date.now()>=until)throw Error('whatsapp_connection_timeout');
+  await sleep(500);
+ }
+}
+// Imports/socket creation are injected: dry-run and no-due paths cannot connect.
+export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,signal,wait=waitLinked}){
+ const sql=db.sql;
+ await purgeQr(sql);
+ await sql`UPDATE wa_link_state SET cloud_run_at=now(),cloud_mode=${dryRun?'dry-run':mode},cloud_result='running' WHERE id=1`;
+ let wa,heartbeat;
+ try{
+  let result;
+  if(mode==='send'){
+   if(!dryRun)await createScheduler({sql,wa:{},env,prepareEnabled:false}).initialize();
+   const job=await dueJob(sql);
+   if(dryRun)result=job?'dry_run_due':'dry_run_idle';
+   else if(env.SENDER_SEND_ENABLED!=='true')result='send_disabled';
+   else if(!job)result='idle';
+   if(result){
+    // A dry-run proves inspection only, never delivery readiness.
+    await sql`UPDATE wa_link_state SET cloud_success_at=now(),cloud_result=${result} WHERE id=1`;
+    return result;
+   }
+  }else if(mode!=='link'||dryRun)throw Error('invalid_worker_mode');
+  await sql`UPDATE wa_link_state SET heartbeat_at=now(),detail='cloud_connecting' WHERE id=1`;
+  let heartbeatFailed=false;
+  heartbeat=setInterval(()=>Promise.resolve().then(async()=>{
+   await db.heartbeat();await purgeQr(sql);
+   await sql`UPDATE wa_link_state SET heartbeat_at=now() WHERE id=1`;
+  }).catch(()=>{heartbeatFailed=true;wa?.stop().catch(()=>{});}),15000);
+  wa=await makeWhatsApp();
+  await wa.start();
+  await wait(wa,{timeoutMs:mode==='link'?240000:90000,signal});
+  if(signal?.aborted||heartbeatFailed)throw Error('worker_stopped');
+  if(mode==='link')result='linked';
+  else{
+   const scheduler=createScheduler({sql,wa,env,prepareEnabled:false,guard:async()=>{
+    if(signal?.aborted||heartbeatFailed)throw Error('worker_stopped');
+    await db.heartbeat();
+   }});
+   await scheduler.initialize();
+   result=await scheduler.tick()||'deferred';
+  }
+  clearInterval(heartbeat);
+  await wa.stop();wa=null;
+  await sql`UPDATE wa_link_state SET cloud_success_at=now(),cloud_result=${result} WHERE id=1`;
+  return result;
+ }catch(e){
+  await sql`UPDATE wa_link_state SET cloud_result='failed' WHERE id=1`;
+  throw e;
+ }finally{
+  clearInterval(heartbeat);
+  try{await wa?.stop();}
+  finally{
+   // Also clear QR if flushing the session itself fails during shutdown.
+   if(wa)await sql`UPDATE wa_link_state SET qr_data_url=NULL,qr_expires_at=NULL WHERE id=1`;
+  }
+ }
+}

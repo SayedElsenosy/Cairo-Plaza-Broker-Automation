@@ -133,6 +133,13 @@ with sync_playwright() as p:
  assert page.locator('#campaign-start').input_value()=='2026-12-02'
  assert not page.locator('#refresh').is_enabled()
  page.locator('#cancel-campaign').click();page.get_by_text('تم إلغاء الجدولة قبل التنفيذ.',exact=True).wait_for()
+ page.get_by_role('link',name='الجروبات',exact=True).click()
+ page.locator('#sender-search').fill('بروكر');page.locator('#sender-groups summary').click()
+ form=page.locator('#sender-groups .group-form')
+ assert form.get_by_role('checkbox',name='تصريح بروكر').is_checked()
+ form.locator('select').select_option('123458@g.us')
+ assert not form.get_by_role('checkbox',name='تصريح بروكر').is_checked()
+ assert not form.get_by_role('checkbox',name='تفعيل بروكر').is_checked()
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-panel').is_visible()
  assert not page.locator('#sender-qr').is_visible()

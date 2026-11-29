@@ -1,5 +1,7 @@
 # Cairo Plaza Broker Automation
 
+Cloud sender: [خطوات GitHub Actions والتكلفة والاختبار بدون إرسال](docs/github-sender.ar.md). New cloud execution defaults to dry-run and refuses private repositories to avoid spending private Actions minutes. No real delivery was tested.
+
 Independent Arabic campaign preparation with an OAuth-protected Vercel dashboard and an optional local Baileys sender. Offer calculations and PDF validation use the existing shared pipeline. Demo data is synthetic; never publish it.
 
 See [Arabic setup and limitations](sender/README.ar.md). Apply migration 008 after 001–007 before deploying the new sender dashboard. Automatic publication and manual test sending default to off; both require explicit dashboard switches and per-group permission.
