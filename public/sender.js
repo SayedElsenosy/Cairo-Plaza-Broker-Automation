@@ -1,6 +1,6 @@
 (()=>{
  const $=id=>document.getElementById('sender-'+id),api='/api/sender-dashboard',pageSize=12;
- let data=null,running=false,page=1,settingsDirty=false;const drafts=new Map(),opened=new Set();
+ let data=null,running=false,page=1,settingsDirty=false,savingGroups=false;const drafts=new Map(),opened=new Set();
  const notice=text=>$('notice').textContent=text;
  const states={sent:'قبل واتساب الرسالة',retry:'إعادة بعد ٣٠ دقيقة',failed:'توقف التحقق بعد ٣ محاولات — راجع السبب',pending:'في الانتظار',preparing:'جاري التحقق',sending:'جاري الإرسال',uncertain:'نتيجة غير مؤكدة — راجع واتساب',expired:'انتهى اليوم'};
  async function post(body){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.status||'failed');return d;}
@@ -9,35 +9,55 @@
  function labeled(text,child){const label=element('label');label.append(child,document.createTextNode(text));return label;}
  function field(text,control){const box=element('div','field');box.append(element('label','',text),control);return box;}
  const normalize=value=>String(value||'').normalize('NFKC').toLocaleLowerCase('ar').replace(/[\u064b-\u065f\u0640]/g,'');
+ const savedGroup=g=>({jid:g.jid||null,paused:g.paused??true,enabled:g.enabled,permitted:g.permitted});
+ const effective=g=>drafts.get(g.id)||savedGroup(g);
+ const publishable=g=>Boolean(g.enabled&&g.permitted&&!g.paused);
+ function eligible(){return (data?.groups||[]).filter(g=>{const d=effective(g);return d.jid===g.jid&&data.directory.some(w=>w.jid===d.jid);});}
+ function bulkState(){
+  const groups=eligible(),selected=groups.filter(g=>publishable(effective(g))).length;
+  $('select-all').checked=groups.length>0&&selected===groups.length;$('select-all').indeterminate=selected>0&&selected<groups.length;
+  $('select-all').disabled=!groups.length||savingGroups;
+  $('selection').textContent=selected+' من '+groups.length+' محدد'+(drafts.size?' · '+drafts.size+' تعديل غير محفوظ':'');
+  $('save-groups').disabled=!drafts.size||savingGroups;$('discard-groups').disabled=!drafts.size||savingGroups;
+ }
+ function remember(g,value){drafts.set(g.id,value);bulkState();}
  function filtered(){if(!data)return [];const q=normalize($('search').value),filter=$('filter').value;return data.groups.filter(g=>{
   const subject=data.directory.find(w=>w.jid===g.jid)?.subject||'';
   const active=g.enabled&&g.permitted&&!g.paused;
   return normalize(g.name+' '+subject).includes(q)&&(filter==='all'||filter==='active'&&active||filter==='paused'&&!active||filter==='permission'&&!g.permitted||filter==='uncertain'&&g.today_status==='uncertain');
  });}
  function renderGroups(){
-  if(!data)return;const groups=filtered(),pages=Math.max(1,Math.ceil(groups.length/pageSize));page=Math.min(page,pages);
+  if(!data)return;bulkState();const groups=filtered(),pages=Math.max(1,Math.ceil(groups.length/pageSize));page=Math.min(page,pages);
   $('count').textContent=groups.length+' من '+data.groups.length+' جروب';$('page').textContent='صفحة '+page+' من '+pages;$('prev').disabled=page===1;$('next').disabled=page===pages;
   $('groups').replaceChildren();
   if(!groups.length){const empty=element('div','empty-state');empty.append(element('strong','',data.groups.length?'لا توجد نتائج مطابقة':'لا توجد جروبات في الدليل بعد'),element('span','',data.groups.length?'جرّب اسمًا آخر أو غيّر الفلتر.':'افتح تبويب الربط والمزامنة لاستيراد جروبات حسابك.'));$('groups').append(empty);return;}
   for(const g of groups.slice((page-1)*pageSize,page*pageSize)){
-   const draft=drafts.get(g.id)||{jid:g.jid||null,paused:g.paused??true,enabled:g.enabled,permitted:g.permitted};
+   const draft=effective(g);
    const row=element('details','group-row');row.dataset.groupId=g.id;row.open=opened.has(g.id);row.addEventListener('toggle',()=>{if(row.open)opened.add(g.id);else opened.delete(g.id);});
    const summary=element('summary'),name=element('div');name.append(element('strong','group-name',g.name));const real=data.directory.find(w=>w.jid===g.jid)?.subject;if(real&&real!==g.name)name.append(element('span','group-subject',real));
-   const active=g.enabled&&g.permitted&&!g.paused,meta=element('div','row-meta');meta.append(element('span','status-badge'+(g.today_status==='uncertain'?' warning':active?' active':''),g.today_status==='uncertain'?'راجع الإرسال':active?'مفعّل':'موقوف'),element('span','row-time','ضمن الطابور اليومي'),element('span','row-edit','إعدادات الجروب'));summary.append(name,meta);
+   const active=g.enabled&&g.permitted&&!g.paused,meta=element('div','row-meta');meta.append(element('span','status-badge'+(g.today_status==='uncertain'?' warning':active?' active':''),g.today_status==='uncertain'?'راجع الإرسال':active?'مفعّل':'موقوف'),element('span','row-time','ضمن الطابور اليومي'),element('span','row-edit','إعدادات الجروب'));
+   const heading=element('div','group-heading'),pause=element('button','group-pause');
+   pause.type='button';pause.setAttribute('role','switch');pause.setAttribute('aria-label','إيقاف الجدولة مؤقتًا لـ '+g.name);
+   const track=element('span','switch-track');track.setAttribute('aria-hidden','true');const pauseLabel=element('span');
+   const showPause=()=>{pause.setAttribute('aria-checked',String(draft.paused));pauseLabel.textContent=draft.paused?'موقوف مؤقتًا':'إيقاف مؤقت';};
+   pause.append(track,pauseLabel);showPause();heading.append(name,pause);summary.append(heading,meta);
    const form=element('div','group-form'),select=element('select');select.setAttribute('aria-label','جروب واتساب لـ '+g.name);
    for(const w of [{jid:'',subject:'— غير مربوط —'},...data.directory]){const opt=element('option','',w.subject);opt.value=w.jid;select.append(opt);}
    if(draft.jid&&!data.directory.some(w=>w.jid===draft.jid)){const opt=element('option','','الجروب السابق غير متاح الآن');opt.value=draft.jid;select.append(opt);}select.value=draft.jid||'';
-   const pause=input('checkbox',draft.paused,'إيقاف '+g.name),enable=input('checkbox',draft.enabled,'تفعيل '+g.name),permit=input('checkbox',draft.permitted,'تصريح '+g.name);
-   const controls=element('div','permission-controls');controls.append(labeled('تفعيل الجروب',enable),labeled('أؤكد أن الجروب يسمح بنشر العروض',permit),labeled('إيقاف الجدولة مؤقتًا',pause));
+   const enable=input('checkbox',draft.enabled,'تفعيل '+g.name),permit=input('checkbox',draft.permitted,'تصريح '+g.name);
+   const controls=element('div','permission-controls');controls.append(labeled('تفعيل الجروب',enable),labeled('أؤكد أن الجروب يسمح بنشر العروض',permit));
    const save=element('button','',drafts.has(g.id)?'حفظ التعديلات':'حفظ الجروب');
-   const read=()=>({jid:select.value||null,paused:pause.checked,enabled:enable.checked,permitted:permit.checked});
-   select.addEventListener('change',()=>{permit.checked=false;enable.checked=false;drafts.set(g.id,read());save.textContent='حفظ التعديلات';notice('تغيير الجروب يلغي تصريحه وتفعيله. احفظ الربط الجديد أولًا ثم أكد تصريح النشر له.');});
-   form.addEventListener('input',()=>{drafts.set(g.id,read());save.textContent='حفظ التعديلات';});
+   const read=()=>({jid:select.value||null,paused:draft.paused,enabled:enable.checked,permitted:permit.checked});
+   const dirty=()=>{remember(g,read());save.textContent='حفظ التعديلات';};
+   pause.onclick=event=>{event.preventDefault();event.stopPropagation();draft.paused=!draft.paused;showPause();dirty();notice('تغيير الإيقاف المؤقت غير محفوظ؛ اضغط حفظ التحديد لتطبيقه.');};
+   select.addEventListener('change',()=>{permit.checked=false;enable.checked=false;dirty();notice('تغيير الجروب يلغي تصريحه وتفعيله. احفظ الربط الجديد أولًا ثم أكد تصريح النشر له.');});
+   form.addEventListener('input',event=>{if(event.target===permit&&!permit.checked)enable.checked=false;dirty();});
    save.onclick=async()=>{save.disabled=true;try{await post({action:'group',groupId:g.id,...read()});drafts.delete(g.id);notice('تم حفظ إعدادات '+g.name);await load();renderGroups();}catch{notice('تعذر الحفظ؛ راجع الجروب وتصريح النشر وعدم ربطه باسم آخر.');}finally{save.disabled=false;}};
    const test=element('button','secondary','إرسال اختبار فعلي');test.disabled=!g.enabled||!g.permitted||!data.settings.manual_enabled||!data.linked;test.onclick=async()=>{test.disabled=true;try{await post({action:'test',groupId:g.id});notice('تم طلب اختبار لـ '+g.name+'؛ يخضع للفاصل والحد اليومي.');await load();}catch{notice('الاختبار متوقف أو هناك اختبار في الانتظار.');}finally{test.disabled=!g.enabled||!g.permitted||!data.settings.manual_enabled||!data.linked;}};
    const actions=element('div','group-actions');actions.append(save,test);const note=element('p','group-state-note','حملة اليوم: '+(states[g.today_status]||'لم يتم الإرسال')+' · آخر اختبار: '+(states[g.test_status]||'لا يوجد'));
    if(g.last_error)note.textContent+=' · سبب التوقف: '+g.last_error;
    form.append(field('جروب واتساب المرتبط',select),controls,note,actions);row.append(summary,form);$('groups').append(row);
+   if(savingGroups)row.querySelectorAll('input,select,button').forEach(control=>{control.disabled=true;});
   }
  }
  async function load(){
@@ -54,10 +74,29 @@
    $('sync').textContent='الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' · جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' · آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');
    $('directory').replaceChildren();for(const w of d.directory)$('directory').append(element('p','',w.subject));$('import').disabled=!d.directory.length;
    if(!settingsDirty){$('auto').checked=d.settings.auto_enabled;$('manual').checked=d.settings.manual_enabled;$('min').value=d.settings.gap_min;$('max').value=d.settings.gap_max;$('limit').value=d.settings.daily_limit;}
-   if(!$('groups').contains(document.activeElement))renderGroups();
+   if(!savingGroups&&!$('groups').contains(document.activeElement))renderGroups();
   }catch{notice('تعذر تحديث البيانات. تحقق من الاتصال ثم أعد المحاولة.');}finally{running=false;}
  }
  $('settings-view').addEventListener('input',()=>{settingsDirty=true;$('save').textContent='حفظ التعديلات';});
+ $('select-all').addEventListener('change',()=>{
+  const selected=$('select-all').checked,groups=eligible();
+  for(const g of groups)drafts.set(g.id,{...effective(g),enabled:selected,permitted:selected,paused:!selected});
+  notice(selected?'تم تحديد كل الجروبات المربوطة في كل الصفحات. الغِ التفعيل للمستثناة ثم اضغط حفظ التحديد.':'تم إلغاء تحديد الجروبات. اضغط حفظ التحديد لتطبيق الإيقاف.');
+  renderGroups();
+ });
+ $('discard-groups').onclick=()=>{drafts.clear();renderGroups();notice('تم إلغاء التعديلات غير المحفوظة.');};
+ $('save-groups').onclick=async()=>{
+  if(savingGroups||!drafts.size)return;
+  const groups=[...drafts].map(([groupId,value])=>({groupId,...value}));
+  if(groups.some(d=>data.groups.find(g=>g.id===d.groupId)?.jid!==(d.jid||null))){notice('احفظ تغيير ربط الجروب من زر حفظ الجروب أولًا، ثم احفظ التحديد.');return;}
+  savingGroups=true;renderGroups();
+  try{
+   await post({action:'groups',groups});drafts.clear();
+   notice('تم حفظ التحديد لـ '+groups.length+' جروب. الإرسال يخضع للموعد والفاصل والحد اليومي.');
+   await load();
+  }catch{notice('لم يتم حفظ التحديد؛ قد يكون ربط جروب تغير أو أصبح غير متاح. راجع التعديلات وأعد المحاولة.');}
+  finally{savingGroups=false;renderGroups();}
+ };
  $('search').addEventListener('input',()=>{page=1;renderGroups();});$('filter').addEventListener('change',()=>{page=1;renderGroups();});
  $('prev').onclick=()=>{page--;renderGroups();};$('next').onclick=()=>{page++;renderGroups();};
  $('save').onclick=async()=>{const button=$('save');button.disabled=true;try{await post({action:'settings',auto:$('auto').checked,manual:$('manual').checked,min:Number($('min').value),max:Number($('max').value),limit:Number($('limit').value)});settingsDirty=false;button.textContent='حفظ إعدادات الإرسال';notice('تم حفظ إعدادات الإرسال');await load();}catch{notice('تعذر حفظ الإعدادات؛ راجع الفاصل والحد اليومي.');}finally{button.disabled=false;}};

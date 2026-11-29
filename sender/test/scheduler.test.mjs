@@ -198,3 +198,24 @@ test('preflight failures stop after three attempts across restarts and expose a 
  assert.equal(r.data.groups[0].today_status,null);assert.equal(r.data.groups[0].last_error,j.error);
  }finally{await f.db.close();}
 });
+
+test('bulk selection saves flags and pauses atomically; stale mappings cannot transfer permission',async()=>{
+ const f=await fixture();try{
+ await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('234567@g.us','second')`;
+ await f.sql`INSERT INTO broker_groups(name,provider_group_id) VALUES('second','234567@g.us')`;
+ const h=createSenderDashboard({dbFactory:()=>f.sql,authorize:async()=>true});
+ const call=async groups=>{const r=response();await h({method:'POST',headers:{origin:'https://cairo-plaza-broker-automation.vercel.app'},body:{action:'groups',groups}},r);return r;};
+ const groups=[{groupId:'1',jid:'123456@g.us',enabled:true,permitted:true,paused:true},{groupId:'2',jid:'234567@g.us',enabled:true,permitted:true,paused:false}];
+ const saved=await call(groups);assert.equal(saved.statusCode,200);assert.equal(saved.data.updated,2);
+ let rows=await f.sql`SELECT g.id,g.enabled,g.permission_verified_at,s.paused FROM broker_groups g JOIN broker_group_schedule_drafts s ON s.group_id=g.id ORDER BY g.id`;
+ assert.equal(rows.length,2);assert.ok(rows.every(g=>g.enabled&&g.permission_verified_at));assert.equal(rows[0].paused,true);assert.equal(rows[1].paused,false);
+ assert.equal((await f.sql`SELECT auto_enabled FROM wa_sender_settings`)[0].auto_enabled,false);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM wa_jobs`)[0].n,0);
+ await f.sql`UPDATE broker_groups SET enabled=false,permission_verified_at=NULL`;
+ const stale=await call([groups[0],{...groups[1],jid:'345678@g.us'}]);assert.equal(stale.statusCode,409);
+ rows=await f.sql`SELECT enabled,permission_verified_at FROM broker_groups`;assert.ok(rows.every(g=>!g.enabled&&!g.permission_verified_at));
+ assert.equal((await call([groups[0],groups[0]])).statusCode,400);
+ assert.equal((await call([{...groups[0],permitted:false}])).statusCode,400);
+ assert.equal((await call([])).statusCode,400);
+ }finally{await f.db.close();}
+});

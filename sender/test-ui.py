@@ -6,7 +6,7 @@ state={'ok':True,'online':True,'linked':False,'qr':'data:image/png;base64,iVBORw
 for i in range(2,26):
  state['groups'].append({'id':str(i),'name':f'جروب تجريبي {i:02}','jid':f'{123456+i}@g.us','enabled':False,'permitted':False,'daily_time':'11:00:00','paused':True,'today_status':None,'test_status':None})
  state['directory'].append({'jid':f'{123456+i}@g.us','subject':f'جروب تجريبي {i:02}'})
-posts=[];root_posts=[];campaign_posts=[];queue_items=[];errors=[];authorized=True;save_failure=False;generate_failure=False
+posts=[];root_posts=[];campaign_posts=[];queue_items=[];errors=[];authorized=True;save_failure=False;generate_failure=False;bulk_failure=False
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True,channel='chrome')
  page=browser.new_page(viewport={'width':1280,'height':900})
@@ -18,6 +18,10 @@ with sync_playwright() as p:
    if not authorized:r.fulfill(status=401,json={'ok':False});return
    if r.request.method=='POST':
     b=r.request.post_data_json;posts.append(b)
+    if b.get('action')=='groups':
+     if bulk_failure:r.fulfill(status=409,json={'ok':False,'status':'groups_changed_refresh'});return
+     for draft in b['groups']:
+      group=next(g for g in state['groups'] if g['id']==draft['groupId']);group.update({k:v for k,v in draft.items() if k!='groupId'})
     if b.get('action')=='settings':state['settings'].update(auto_enabled=b['auto'],manual_enabled=b['manual'],gap_min=b['min'],gap_max=b['max'],daily_limit=b['limit'])
     r.fulfill(json={'ok':True});return
    r.fulfill(json=state);return
@@ -140,6 +144,48 @@ with sync_playwright() as p:
  form.locator('select').select_option('123458@g.us')
  assert not form.get_by_role('checkbox',name='تصريح بروكر').is_checked()
  assert not form.get_by_role('checkbox',name='تفعيل بروكر').is_checked()
+ page.reload();page.wait_for_load_state('networkidle')
+ page.get_by_role('link',name='الجروبات',exact=True).click()
+ before=len(posts)
+ page.locator('#sender-search').fill('بروكر')
+ page.locator('#sender-select-all').check()
+ assert len(posts)==before
+ assert '25 من 25 محدد' in page.locator('#sender-selection').inner_text()
+ page.locator('#sender-search').fill('')
+ page.locator('#sender-next').click()
+ assert all(c.is_checked() for c in page.locator('#sender-groups input[aria-label^="تفعيل "]').all())
+ page.locator('#sender-prev').click()
+ pause=page.get_by_role('switch',name='إيقاف الجدولة مؤقتًا لـ بروكر',exact=True)
+ row=page.locator('#sender-groups details[data-group-id="1"]')
+ assert not row.get_attribute('open')
+ pause.click()
+ assert pause.get_attribute('aria-checked')=='true'
+ assert row.get_attribute('open') is None
+ assert len(posts)==before
+ assert '24 من 25 محدد' in page.locator('#sender-selection').inner_text()
+ pause.focus();page.keyboard.press('Space')
+ assert pause.get_attribute('aria-checked')=='false' and row.get_attribute('open') is None
+ page.keyboard.press('Space')
+ assert pause.get_attribute('aria-checked')=='true' and row.get_attribute('open') is None
+ row.locator('summary').click()
+ assert row.locator('.permission-controls input[type=checkbox]').count()==2
+ row.get_by_role('checkbox',name='تفعيل بروكر',exact=True).uncheck()
+ page.locator('#sender-save-groups').click()
+ page.get_by_text('تم حفظ التحديد لـ 25 جروب. الإرسال يخضع للموعد والفاصل والحد اليومي.',exact=True).wait_for()
+ assert len(posts)==before+1 and posts[-1]['action']=='groups'
+ assert len(posts[-1]['groups'])==25
+ assert state['groups'][0]['enabled'] is False and state['groups'][0]['paused'] is True
+ assert all(g['enabled'] and g['permitted'] and not g['paused'] for g in state['groups'][1:])
+ bulk_failure=True
+ page.locator('#sender-select-all').check()
+ page.locator('#sender-save-groups').click()
+ page.get_by_text('لم يتم حفظ التحديد؛ قد يكون ربط جروب تغير أو أصبح غير متاح. راجع التعديلات وأعد المحاولة.',exact=True).wait_for()
+ assert '25 تعديل غير محفوظ' in page.locator('#sender-selection').inner_text()
+ page.locator('#sender-discard-groups').click()
+ assert 'غير محفوظ' not in page.locator('#sender-selection').inner_text()
+ assert not page.locator('#sender-select-all').is_checked()
+ page.set_viewport_size({'width':390,'height':844})
+ assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-panel').is_visible()
  assert not page.locator('#sender-qr').is_visible()

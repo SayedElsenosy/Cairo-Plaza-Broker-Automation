@@ -1,7 +1,7 @@
 import {admin,privateHeaders,safeOrigin} from '../src/admin.mjs';
 import {database} from '../src/db.mjs';
 import {cairoDate} from '../src/offer-client.mjs';
-import {validId,validJid,validSettings} from '../src/sender-settings.mjs';
+import {validId,validGroup,validSettings} from '../src/sender-settings.mjs';
 import {importDirectory} from '../src/import-groups.mjs';
 export function createSenderDashboard({dbFactory=database,authorize=admin}={}){return async function handler(req,res){
  privateHeaders(res);
@@ -38,7 +38,7 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
    return res.status(200).json({ok:true});
   }
   if(b.action==='group'){
-   if(!validId(b.groupId)||typeof b.paused!=='boolean'||typeof b.enabled!=='boolean'||typeof b.permitted!=='boolean'||(b.jid!==null&&!validJid(b.jid))||b.enabled&&(!b.jid||!b.permitted))return res.status(400).json({ok:false,status:'invalid_group'});
+   if(!validGroup(b))return res.status(400).json({ok:false,status:'invalid_group'});
    // A single SQL statement makes the mapping, permission, and schedule atomic.
    const rows=await sql`WITH changed AS (
     UPDATE broker_groups SET provider_group_id=${b.jid},
@@ -50,6 +50,28 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
      AND NOT EXISTS(SELECT 1 FROM wa_attempts a WHERE a.job_id=j.id AND a.network_started) RETURNING j.id)
     INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) SELECT id,'11:00'::time,${b.paused} FROM changed ON CONFLICT(group_id) DO UPDATE SET paused=EXCLUDED.paused,updated_at=now() RETURNING group_id`;
    return res.status(rows.length?200:400).json({ok:rows.length===1});
+  }
+  if(b.action==='groups'){
+   if(!Array.isArray(b.groups)||!b.groups.length||b.groups.length>500||!b.groups.every(validGroup)||new Set(b.groups.map(g=>g.groupId)).size!==b.groups.length)return res.status(400).json({ok:false,status:'invalid_groups'});
+   const payload=JSON.stringify(b.groups.map(g=>({group_id:g.groupId,jid:g.jid,enabled:g.enabled,permitted:g.permitted,paused:g.paused})));
+   // Bulk toggles never remap recipients. Lock every target before checking the
+   // expected mapping, then save all flags together or leave the batch unchanged.
+   const rows=await sql`WITH requested AS MATERIALIZED (
+    SELECT * FROM jsonb_to_recordset(${payload}::jsonb) AS x(group_id bigint,jid text,enabled boolean,permitted boolean,paused boolean)),
+   locked AS MATERIALIZED (
+    SELECT g.id,g.provider_group_id FROM broker_groups g JOIN requested r ON r.group_id=g.id ORDER BY g.id FOR UPDATE OF g),
+   valid AS (
+    SELECT count(*)=${b.groups.length} AND COALESCE(bool_and(l.provider_group_id IS NOT DISTINCT FROM r.jid
+     AND (r.jid IS NULL OR EXISTS(SELECT 1 FROM whatsapp_group_directory d WHERE d.jid=r.jid AND d.active))),false) AS ok
+    FROM locked l JOIN requested r ON r.group_id=l.id),
+   changed AS (
+    UPDATE broker_groups g SET enabled=r.enabled,
+     permission_verified_at=CASE WHEN r.permitted AND r.jid IS NOT NULL THEN COALESCE(g.permission_verified_at,now()) ELSE NULL END
+    FROM requested r,valid v WHERE v.ok AND g.id=r.group_id RETURNING g.id)
+   INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused)
+    SELECT c.id,'11:00'::time,r.paused FROM changed c JOIN requested r ON r.group_id=c.id
+    ON CONFLICT(group_id) DO UPDATE SET paused=EXCLUDED.paused,updated_at=now() RETURNING group_id`;
+   return res.status(rows.length===b.groups.length?200:409).json({ok:rows.length===b.groups.length,status:rows.length===b.groups.length?'saved':'groups_changed_refresh',updated:rows.length});
   }
   if(b.action==='test'){
    if(!validId(b.groupId))return res.status(400).json({ok:false});
