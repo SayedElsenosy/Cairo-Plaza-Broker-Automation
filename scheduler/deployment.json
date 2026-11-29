@@ -1,0 +1,12 @@
+{
+  "name": "cairo-plaza-broker-scheduler",
+  "compatibility_date": "2026-11-29",
+  "usage_model": "standard",
+  "workers_dev": false,
+  "previews_enabled": false,
+  "crons": ["*/5 * * * *", "7 * * * *"],
+  "bindings": [
+    {"name": "ENABLED", "type": "plain_text", "text": "false"},
+    {"name": "DRY_RUN", "type": "plain_text", "text": "true"}
+  ]
+}
