@@ -1,5 +1,7 @@
 # Cairo Plaza Broker Automation
 
+For external timing of the existing GitHub workflows, see [مشغّل Cloudflare المنفصل](scheduler/README.ar.md). This component has no WhatsApp session or database credentials; it uses a repository-scoped dispatch token only.
+
 Cloud sender: [خطوات GitHub Actions والتكلفة والاختبار بدون إرسال](docs/github-sender.ar.md). New cloud execution defaults to dry-run and refuses private repositories to avoid spending private Actions minutes. No real delivery was tested.
 
 Independent Arabic campaign preparation with an OAuth-protected Vercel dashboard and an optional local Baileys sender. Offer calculations and PDF validation use the existing shared pipeline. Demo data is synthetic; never publish it.

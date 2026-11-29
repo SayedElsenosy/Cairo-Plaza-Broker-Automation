@@ -18,8 +18,13 @@ export async function dispatchScheduled(controller,env,{fetchImpl=fetch,log=valu
   });
  }catch{throw Error('github_dispatch_network_failed');}
  const result={workflow,status:response.status,dry_run:dryRun,scheduled_at:controller.scheduledTime};
+ if(response.status===200){
+  // Current GitHub API versions return accepted run details; older versions use 204.
+  // Never retry an accepted dispatch if its optional response body cannot be read.
+  try{const details=await response.json();if(Number.isSafeInteger(details.workflow_run_id)&&details.workflow_run_id>0)result.run_id=details.workflow_run_id;}catch{}
+ }
  log(result);
- if(response.status!==204)throw Error('github_dispatch_http_'+response.status);
+ if(![200,204].includes(response.status))throw Error('github_dispatch_http_'+response.status);
  return result;
 }
 export default {

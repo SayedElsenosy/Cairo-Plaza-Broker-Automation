@@ -32,3 +32,11 @@ test('dispatch failure is visible and never logs response bodies or repeats a po
  await assert.rejects(()=>dispatchScheduled(event,{ENABLED:'true',GITHUB_DISPATCH_TOKEN:token},{fetchImpl:async()=>({status:302}),log:()=>{}}),/http_302/);
  await assert.rejects(()=>dispatchScheduled(event,{ENABLED:'true',GITHUB_DISPATCH_TOKEN:token},{fetchImpl:async()=>{throw Error(token)},log:()=>{}}),e=>e.message==='github_dispatch_network_failed');
 });
+test('accepts GitHub 200 run details and does not retry an accepted response with unreadable details',async()=>{
+ let n=0;const logs=[];
+ const env={ENABLED:'true',GITHUB_DISPATCH_TOKEN:token};
+ const result=await dispatchScheduled(event,env,{fetchImpl:async()=>{n++;return {status:200,json:async()=>({workflow_run_id:42,private:token})};},log:x=>logs.push(x)});
+ assert.equal(result.run_id,42);assert.equal(n,1);assert.ok(!JSON.stringify(logs).includes(token));
+ const unreadable=await dispatchScheduled(event,env,{fetchImpl:async()=>{n++;return {status:200,json:async()=>{throw Error(token)}};},log:x=>logs.push(x)});
+ assert.equal(unreadable.status,200);assert.equal(n,2);assert.ok(!JSON.stringify(logs).includes(token));
+});
