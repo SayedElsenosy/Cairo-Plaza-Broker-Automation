@@ -1,4 +1,5 @@
 import {dueJob,createScheduler} from './scheduler.mjs';
+import {cairoDate} from '../../src/offer-client.mjs';
 
 export function directDatabaseUrl(value){
  let url;try{url=new URL(value);}catch{throw Error('DATABASE_URL must be a direct PostgreSQL URL');}
@@ -26,7 +27,10 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
  try{
   let result;
   if(mode==='send'){
-   if(!dryRun)await createScheduler({sql,wa:{},env,prepareEnabled:false}).initialize();
+   if(!dryRun){
+    await createScheduler({sql,wa:{},env,prepareEnabled:false}).initialize();
+    await sql`UPDATE wa_jobs SET status='expired',updated_at=now() WHERE campaign_date<${cairoDate()}::date AND status IN ('pending','retry','preparing')`;
+   }
    const job=await dueJob(sql);
    if(dryRun)result=job?'dry_run_due':'dry_run_idle';
    else if(env.SENDER_SEND_ENABLED!=='true')result='send_disabled';
@@ -47,7 +51,15 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
   await wa.start();
   await wait(wa,{timeoutMs:mode==='link'?240000:90000,signal});
   if(signal?.aborted||heartbeatFailed)throw Error('worker_stopped');
-  if(mode==='link')result='linked';
+  if(mode==='link'){
+   // Manual linking is also the safe way to service a refresh while no send is due.
+   const commands=await sql`SELECT id FROM wa_commands WHERE done_at IS NULL ORDER BY id`;
+   if(commands.length){
+    await wa.refreshGroups();
+    await sql`UPDATE wa_commands SET done_at=now(),result='ok' WHERE done_at IS NULL AND id<=${commands.at(-1).id}`;
+   }
+   result='linked';
+  }
   else{
    const scheduler=createScheduler({sql,wa,env,prepareEnabled:false,guard:async()=>{
     if(signal?.aborted||heartbeatFailed)throw Error('worker_stopped');
@@ -58,6 +70,7 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
   }
   clearInterval(heartbeat);
   await wa.stop();wa=null;
+  await sql`UPDATE wa_link_state SET qr_data_url=NULL,qr_expires_at=NULL WHERE id=1`;
   await sql`UPDATE wa_link_state SET cloud_success_at=now(),cloud_result=${result} WHERE id=1`;
   return result;
  }catch(e){

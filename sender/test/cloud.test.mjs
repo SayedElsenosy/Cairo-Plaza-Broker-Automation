@@ -57,3 +57,19 @@ test('link and failed connections clear QR and close even when waiting fails',as
  assert.equal((await f.sql`SELECT cloud_result FROM wa_link_state`)[0].cloud_result,'failed');
  }finally{await f.pg.close();}
 });
+
+test('manual link services pending refresh, clears QR and never invokes send',async()=>{
+ const f=await fixture();try{
+ await f.sql`INSERT INTO wa_commands(kind) VALUES('refresh-groups')`;
+ let refreshes=0,stops=0;
+ const makeWhatsApp=async()=>({
+  start:async()=>{await f.sql`UPDATE wa_link_state SET qr_data_url='private',qr_expires_at=now()+interval '1 minute'`;},
+  isLinked:()=>true,refreshGroups:async()=>{refreshes++},stop:async()=>{stops++},send:async()=>{throw Error('must not send')}
+ });
+ assert.equal(await runCloud({db:f.db,env:{},mode:'link',dryRun:false,makeWhatsApp}),'linked');
+ assert.equal(refreshes,1);assert.equal(stops,1);
+ assert.ok((await f.sql`SELECT done_at FROM wa_commands`)[0].done_at);
+ assert.equal((await f.sql`SELECT qr_data_url FROM wa_link_state`)[0].qr_data_url,null);
+ assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts`)[0].n,0);
+ }finally{await f.pg.close();}
+});
