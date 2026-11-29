@@ -13,7 +13,8 @@ export async function dispatchScheduled(controller,env,{fetchImpl=fetch,log=valu
  try{
   response=await fetchImpl('https://api.github.com/repos/'+repo+'/actions/workflows/'+workflow+'/dispatches',{
    method:'POST',headers:{Authorization:'Bearer '+env.GITHUB_DISPATCH_TOKEN,Accept:'application/vnd.github+json','Content-Type':'application/json','User-Agent':'Cairo-Plaza-Scheduler','X-GitHub-Api-Version':'2026-03-10'},
-   body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(15000)
+   // Workers supports manual/follow only. Never forward the credential to redirects.
+   body:JSON.stringify(body),redirect:'manual',signal:AbortSignal.timeout(15000)
   });
  }catch{throw Error('github_dispatch_network_failed');}
  const result={workflow,status:response.status,dry_run:dryRun,scheduled_at:controller.scheduledTime};

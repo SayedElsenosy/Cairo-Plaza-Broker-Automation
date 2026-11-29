@@ -11,11 +11,11 @@ test('external scheduler defaults closed and has no public execution endpoint',a
 });
 test('only dispatches main workflows; dry-run remains the default and secrets never enter logs',async()=>{
  const calls=[],logs=[];
- const deps={fetchImpl:async(url,options)=>{calls.push({url,options});return {status:204};},log:x=>logs.push(x)};
+ const deps={fetchImpl:async(url,options)=>{assert.equal(options.redirect,'manual');calls.push({url,options});return {status:204};},log:x=>logs.push(x)};
  await dispatchScheduled(event,{ENABLED:'true',GITHUB_DISPATCH_TOKEN:token},deps);
  assert.match(calls[0].url,/Cairo-Plaza-Broker-Automation\/actions\/workflows\/send.yml\/dispatches$/);
  assert.deepEqual(JSON.parse(calls[0].options.body),{ref:'main',inputs:{dry_run:'true'}});
- assert.equal(calls[0].options.redirect,'error');
+ assert.equal(calls[0].options.redirect,'manual');
  assert.ok(!JSON.stringify(logs).includes(token));
  await dispatchScheduled(event,{ENABLED:'true',DRY_RUN:'false',GITHUB_DISPATCH_TOKEN:token},deps);
  assert.equal(JSON.parse(calls[1].options.body).inputs.dry_run,'false');
@@ -29,5 +29,6 @@ test('dispatch failure is visible and never logs response bodies or repeats a po
  let n=0;
  await assert.rejects(()=>dispatchScheduled(event,{ENABLED:'true',GITHUB_DISPATCH_TOKEN:token},{fetchImpl:async()=>{n++;return {status:403};},log:()=>{}}),/http_403/);
  assert.equal(n,1);
+ await assert.rejects(()=>dispatchScheduled(event,{ENABLED:'true',GITHUB_DISPATCH_TOKEN:token},{fetchImpl:async()=>({status:302}),log:()=>{}}),/http_302/);
  await assert.rejects(()=>dispatchScheduled(event,{ENABLED:'true',GITHUB_DISPATCH_TOKEN:token},{fetchImpl:async()=>{throw Error(token)},log:()=>{}}),e=>e.message==='github_dispatch_network_failed');
 });
