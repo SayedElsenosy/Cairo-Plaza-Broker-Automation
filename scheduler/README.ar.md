@@ -13,3 +13,8 @@ deployment.json وصف النشر عبر Cloudflare API، وليس إعدادً�
 قد يستغرق انتشار Cron Triggers على Cloudflare حتى ١٥ دقيقة. تابع أول تشغيل مجدول فعلي؛ نجاح اختبار محلي أو نشر الكود وحده لا يثبت عمل الجدولة. أبقِ تنبيه الداشبورد كما هو.
 
 المراجع: [Cron Triggers](https://developers.cloudflare.com/workers/configuration/cron-triggers/)، [حدود الخطة المجانية](https://developers.cloudflare.com/workers/platform/limits/)، [صلاحية GitHub المطلوبة](https://docs.github.com/en/rest/actions/workflows#create-a-workflow-dispatch-event).
+
+
+## إعداد الحساب الحالي
+
+التوكن المحدود الحالي ينتهي في 2026-12-29؛ جدده قبل هذا الموعد ثم حدّث GITHUB_DISPATCH_TOKEN كسر داخل Cloudflare. لا تحتاج لتغيير مفاتيح Neon أو جلسة واتساب. تاريخ الانتهاء موثق هنا فقط؛ قيمة التوكن غير محفوظة في أي ملف بالمشروع.
