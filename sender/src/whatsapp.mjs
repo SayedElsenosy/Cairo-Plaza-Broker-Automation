@@ -5,10 +5,11 @@ import {useDbAuthState} from './auth-state.mjs';
 import {syncDirectory} from './group-directory.mjs';
 import {connectionGuard} from '../../src/connection-control.mjs';
 export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syncGroups=true,allowQr=true}){
+ const qrRefreshMs=20000;
  const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth,groupTimer,invalidSession=false;
  let events=Promise.resolve();
  const enqueue=fn=>{events=events.then(fn).catch(()=>fatal('whatsapp_state_write_failed'));};
- async function publish(detail,qr=null){await sql`UPDATE wa_link_state SET linked=${linked},detail=${detail},qr_data_url=${qr},qr_expires_at=${qr?new Date(Date.now()+45000):null},session_ready=CASE WHEN ${detail}='connected' THEN true ELSE session_ready END,updated_at=now() WHERE id=1 AND control_generation=${generation}::bigint`;}
+ async function publish(detail,qr=null){await sql`UPDATE wa_link_state SET linked=${linked},detail=${detail},qr_data_url=${qr},qr_expires_at=${qr?new Date(Date.now()+qrRefreshMs):null},session_ready=CASE WHEN ${detail}='connected' THEN true ELSE session_ready END,updated_at=now() WHERE id=1 AND control_generation=${generation}::bigint`;}
  async function refreshGroups(){
   if(!linked)throw Error('whatsapp_disconnected');
   const groups=Object.values(await sock.groupFetchAllParticipating());
@@ -33,7 +34,7 @@ export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syn
   await connectionGuard(sql,generation,{allowDisabled});
   linked=false;await publish('connecting');
   auth=await useDbAuthState(sql,key,()=>fatal('session_write_failed'));
-  const current=makeWASocket({auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
+  const current=makeWASocket({auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),qrTimeout:qrRefreshMs,connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
   sock=current;
   current.ev.on('creds.update',()=>{if(current===sock&&!stopped)enqueue(()=>auth.saveCreds());});
   for(const name of ['groups.upsert','groups.update','group-participants.update'])current.ev.on(name,()=>{if(current===sock)scheduleGroupRefresh();});
