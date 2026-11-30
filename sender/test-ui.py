@@ -10,6 +10,7 @@ posts=[];root_posts=[];campaign_posts=[];queue_items=[];errors=[];authorized=Tru
 with sync_playwright() as p:
  browser=p.chromium.launch(headless=True,channel='chrome')
  page=browser.new_page(viewport={'width':1280,'height':900})
+ page.add_init_script("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedText=text;}}});")
  page.on('pageerror',lambda e:errors.append(str(e)))
  def route(r):
   global authorized
@@ -252,6 +253,14 @@ with sync_playwright() as p:
  page.locator('#reports-rows > details > summary').click()
  assert 'خارج الإرسال التلقائي' in page.locator('#reports-rows').inner_text()
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+ queue_items[0]['post']='المقدم 142,281.25 جنيه والقسط 142,281.25 جنيه'
+ page.get_by_role('link',name='الحملات',exact=True).click()
+ page.get_by_role('button',name='فتح الحملة',exact=True).click()
+ page.locator('#copy').click()
+ page.get_by_text('تم نسخ الرسالة بتنسيق أرقام مناسب لواتساب.',exact=True).wait_for()
+ assert page.evaluate('window.copiedText').count('\u2066`142,281.25`\u2069')==2
+ page.get_by_role('link',name='تقارير الإرسال',exact=True).click()
+ page.locator('#reports-content').wait_for(state='visible')
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#reports-content').is_visible()
  assert not page.locator('#sender-panel').is_visible()

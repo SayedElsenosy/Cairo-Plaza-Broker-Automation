@@ -1,0 +1,3 @@
+BEGIN;
+ALTER TABLE wa_jobs ADD COLUMN IF NOT EXISTS sent_text text;
+COMMIT;

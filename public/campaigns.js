@@ -35,7 +35,7 @@
   try{const d=await post('save',{id:current.id,version:current.version,...meta()});current=d.item;$('campaign-editor-title').textContent=current.name+' · في الطابور';say('تم حفظ الحملة. ستأخذ دورها بدءًا من '+current.start_date+' على موعد البداية العام.');await load();}catch(e){say(errors[e.message]||'تعذر الحفظ. الرسالة والأوفر ما زالا ظاهرين؛ أعد المحاولة.');}finally{busy=false;controls();}
  };
  $('cancel-campaign').onclick=async()=>{if(busy||!current)return;busy=true;controls();try{await post('cancel',{id:current.id,version:current.version});current.status='cancelled';say('تم إلغاء الجدولة قبل التنفيذ.');await load();}catch(e){say(errors[e.message]||'تعذر إلغاء الجدولة.');}finally{busy=false;controls();}};
- $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(current.post);say('تم نسخ الرسالة.');}catch{say('يمكنك نسخ النص الظاهر يدويًا.');}};
+ $('copy').onclick=async()=>{try{const {formatWhatsAppPost}=await import('/whatsapp-format.js');await navigator.clipboard.writeText(formatWhatsAppPost(current.post));say('تم نسخ الرسالة بتنسيق أرقام مناسب لواتساب.');}catch{say('تعذر نسخ الرسالة بتنسيق واتساب؛ أعد المحاولة.');}};
  $('download').onclick=()=>{if(!pdf)return;const bytes=Uint8Array.from(atob(pdf),c=>c.charCodeAt(0)),url=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'})),link=document.createElement('a');link.href=url;link.download='Cairo-Plaza-preview.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
  load();setInterval(()=>{if(!busy)load();},30000);
 })();

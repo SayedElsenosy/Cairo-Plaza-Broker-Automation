@@ -4,7 +4,8 @@ import pino from 'pino';
 import {useDbAuthState} from './auth-state.mjs';
 import {syncDirectory} from './group-directory.mjs';
 import {connectionGuard} from '../../src/connection-control.mjs';
-export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syncGroups=true,allowQr=true}){
+import {formatWhatsAppPost} from '../../src/whatsapp-format.mjs';
+export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syncGroups=true,allowQr=true,socketFactory=makeWASocket,authFactory=useDbAuthState}){
  const qrRefreshMs=20000;
  const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth,groupTimer,invalidSession=false,lastCloseCode;
  let events=Promise.resolve();
@@ -33,8 +34,8 @@ export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syn
   if(generation===undefined){const [r]=await sql`SELECT control_generation::text FROM wa_link_state WHERE id=1`;generation=r.control_generation;}
   await connectionGuard(sql,generation,{allowDisabled});
   linked=false;await publish('connecting');
-  auth=await useDbAuthState(sql,key,()=>fatal('session_write_failed'));
-  const current=makeWASocket({auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),qrTimeout:qrRefreshMs,connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
+  auth=await authFactory(sql,key,()=>fatal('session_write_failed'));
+  const current=socketFactory({auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),qrTimeout:qrRefreshMs,connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
   sock=current;
   current.ev.on('creds.update',()=>{if(current===sock&&!stopped)enqueue(()=>auth.saveCreds());});
   for(const name of ['groups.upsert','groups.update','group-participants.update'])current.ev.on(name,()=>{if(current===sock)scheduleGroupRefresh();});
@@ -73,8 +74,9 @@ export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syn
    await connectionGuard(sql,generation);
    if(!linked)throw Error('whatsapp_disconnected');
    if(job.kind==='test')return sock.sendMessage(job.jid,{text:'✅ اختبار ربط كايرو بلازا — تم بناءً على طلب مسؤول النظام.'},{messageId});
-   if(campaign.post.length<=1024)return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`,caption:campaign.post},{messageId});
-   const text=await sock.sendMessage(job.jid,{text:campaign.post},{messageId:messageId+'A'});await onText(text?.key?.id);
+   const post=formatWhatsAppPost(campaign.post);
+   if(post.length<=1024)return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`,caption:post},{messageId});
+   const text=await sock.sendMessage(job.jid,{text:post},{messageId:messageId+'A'});await onText(text?.key?.id);
    await connectionGuard(sql,generation);
    return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`},{messageId});
   },

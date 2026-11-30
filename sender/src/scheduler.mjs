@@ -2,6 +2,7 @@ import {activateNextScheduled} from '../../src/campaign-queue.mjs';
 import {randomBytes} from 'node:crypto';
 import {cairoDate,createOfferClient,prepareDaily,restoreCampaign} from '../../src/offer-client.mjs';
 import {readDispatchCampaign,sameDispatch} from '../../src/dispatch-campaign.mjs';
+import {formatWhatsAppPost} from '../../src/whatsapp-format.mjs';
 import {allowed,cairoTime,gapMs} from './policy.mjs';
 
 export async function dueJob(sql,at=new Date()){
@@ -88,7 +89,7 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
      const [attempt]=await db`INSERT INTO wa_attempts(job_id,campaign_date,status,network_started,message_id) VALUES(${job.id},${date}::date,'sending',true,${messageId}) RETURNING id`;
      await db`UPDATE wa_jobs SET status='sending',message_id=${messageId},attempts=attempts+1,error=NULL,updated_at=now() WHERE id=${job.id}`;
      if(job.kind==='auto')await db`UPDATE wa_jobs SET campaign_queue_id=${reviewed.queueId}::bigint,campaign_version=${reviewed.queueVersion},
-      campaign_post=${reviewed.post},campaign_unit_code=${reviewed.code},campaign_snapshot_hash=${reviewed.snapshotHash},campaign_summary_hash=${reviewed.summaryHash} WHERE id=${job.id}`;
+      campaign_post=${reviewed.post},sent_text=${formatWhatsAppPost(reviewed.post)},campaign_unit_code=${reviewed.code},campaign_snapshot_hash=${reviewed.snapshotHash},campaign_summary_hash=${reviewed.summaryHash} WHERE id=${job.id}`;
      await db`UPDATE wa_link_state SET next_send_at=${new Date(now().getTime()+gap)} WHERE id=1`;
      return {...attempt,gap,messageId};
     }),

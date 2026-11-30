@@ -14,7 +14,7 @@ import {syncDirectory} from '../src/group-directory.mjs';
 export function sqlFor(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(sqlFor(tx)));return sql;}
 async function fixture(){
  const db=new PGlite();await db.exec('CREATE ROLE broker_local_sender; CREATE ROLE broker_runtime;');
- for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql','012_cloud_sender.sql','013_sender_safety.sql','014_connection_controls.sql','015_delivery_reports.sql','016_campaign_dispatch_identity.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
+ for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql','012_cloud_sender.sql','013_sender_safety.sql','014_connection_controls.sql','015_delivery_reports.sql','016_campaign_dispatch_identity.sql','018_whatsapp_sent_text.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
  const sql=sqlFor(db);await sql`UPDATE wa_link_state SET session_ready=true`;await sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('test','123456@g.us',now(),true)`;
  await sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(1,'00:00',false)`;
  await sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('123456@g.us','test')`;

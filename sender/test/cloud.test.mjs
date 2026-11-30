@@ -7,7 +7,7 @@ import {cairoDate} from '../../src/offer-client.mjs';
 import {createDeliveryReports} from '../../api/delivery-reports.mjs';
 export async function cloudFixture(){
  const pg=new PGlite();await pg.exec('CREATE ROLE broker_local_sender; CREATE ROLE broker_runtime;');
- for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety','014_connection_controls','015_delivery_reports','016_campaign_dispatch_identity']){
+ for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety','014_connection_controls','015_delivery_reports','016_campaign_dispatch_identity','018_whatsapp_sent_text']){
   await pg.exec(await readFile(new URL('../../db/'+name+'.sql',import.meta.url),'utf8'));
  }
  function tag(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(tag(tx)));return sql;}
