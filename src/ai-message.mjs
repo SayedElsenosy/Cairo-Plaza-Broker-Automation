@@ -31,7 +31,19 @@ export function renderMessage(template,catalog){
  const refs=[...template.matchAll(/\{\{([US]\d+)\}\}/g)].map(m=>m[1]);
  const plain=template.replace(/\{\{[US]\d+\}\}/g,'');
  const banned=/[\p{N}\p{Cf}]|[%٪<>{}]|https?:|www\.|@|صيانة|وديعة|تفاصيل جدول السداد حسب الأوفر المرفق|تواصلوا معنا لمراجعة الإتاحات|الأسعار والإتاحات قابلة للتحديث|يرجى التأكيد قبل الحجز|مضمون|ضمان|خصم|عائد|أرباح|ارباح|أرخص|ارخص|الأخير|الاخير|نفاد|لفترة محدودة|مواصفات مثالية|متميز|احجز|عميلك|عميلكم|عملائك|عملائكم|لعملاء|عملاء حضرتك|البروكر|بروكر|شركاء النجاح|شركائنا|التجمع|القاهرة الجديدة|موقع|جاهزي|جاهز|تشطيب|تسليم فوري|هادي|هادئ|هدوء|حيوي/iu;
- let previousEnd=0;for(const m of template.matchAll(/\{\{([US]\d+)\}\}/g)){const fact=catalog.facts.find(f=>f.id===m[1]);if(fact?.context&&!new RegExp(fact.context,'u').test(template.slice(previousEnd,m.index).slice(-90)))throw Object.assign(Error('AI fact label differs from source'),{feedback:'اكتب المسمى الصحيح قبل الرمز '+m[1]+': '+fact.hint});previousEnd=m.index+m[0].length;}
+ const deposit=f=>f&&(f.hint==='المقدم أو دفعة البداية'||f.hint.startsWith('نسبة المقدم'));
+ let previousEnd=0,previousFact;
+ for(const m of template.matchAll(/\{\{([US]\d+)\}\}/g)){
+  const fact=catalog.facts.find(f=>f.id===m[1]);
+  const between=template.slice(previousEnd,m.index).slice(-90).normalize('NFKC').replace(/[\u064b-\u065f\u0670\u0640]/g,'');
+  // A percentage and its amount can share one explicit deposit label, without
+  // accepting a total/area/rate label or transferring context across other facts.
+  const sharedDeposit=deposit(fact)&&deposit(previousFact)&&/^[\s،,؛:().—–-]*(?:(?:و?ب?نسبة|و?بقيمة|وقيمته|قيمته|أي|يعادل)\s*)?[\s،,؛:().—–-]*$/u.test(between);
+  const naturalFloor=fact?.hint.startsWith('اسم الدور')&&/(?:^|\s)في\s*$/u.test(between);
+  if(fact?.context&&!new RegExp(fact.context,'u').test(between)&&!sharedDeposit&&!naturalFloor)throw Object.assign(Error('AI fact label differs from source'),{feedback:'اكتب المسمى الصحيح قبل الرمز '+m[1]+': '+fact.hint});
+  previousEnd=m.index+m[0].length;previousFact=fact;
+ }
+
  const identity=catalog.facts.find(f=>f.id==='U0'),slot=template.indexOf('{{U0}}'),typeWords={'عيادة طبية':/(?:عيادتك(?: الطبية)?|عيادة طبية)\s*$/u,'محل تجاري':/(?:محلك|محل تجاري)\s*$/u,'معرض':/معرضك?\s*$/u,'مكتب إداري':/(?:مكتبك|مكتب إداري)\s*$/u,'مطعم أو كافيه':/(?:مطعمك|كافيه)\s*$/u};
  if(slot>=0&&typeWords[identity.text]?.test(template.slice(Math.max(0,slot-28),slot)))throw Object.assign(Error('Repeated unit type'),{feedback:'احذف الكلمات التي تكرر نوع الوحدة بجوار الرمز U0. استخدم الرمز وحده مكان نوع الوحدة؛ لا تكتب عيادتك أو عيادة أو مكتبك أو معرضك ثم الرمز بجوارها.'});
 

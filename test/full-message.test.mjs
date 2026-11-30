@@ -28,3 +28,15 @@ test('messages addressing brokers instead of the buyer are rejected',()=>{
 test('repeating a unit type immediately beside its fact slot is rejected',()=>assert.throws(()=>renderMessage(template.replace('{{U0}}','عيادتك {{U0}}'),catalog)));
 
 test('the project name may repeat naturally without allowing duplicate financial claims',()=>{assert.ok(renderMessage(template+' {{U2}}',catalog).includes('كايرو بلازا'));const total=catalog.facts.find(f=>f.hint==='إجمالي سعر الوحدة').id;assert.throws(()=>renderMessage(template+' {{'+total+'}}',catalog));});
+
+
+test('natural floor and a shared deposit label preserve verified values without weakening other labels',()=>{
+ const u={...fixture,plan:{...fixture.plan,months:60,downPaymentPct:'5',installmentIntervalMonths:3}},facts=messageFacts(u,date,[u]);
+ const down=facts.facts.find(f=>f.hint==='المقدم أو دفعة البداية').id,pct=facts.facts.find(f=>f.hint.startsWith('نسبة المقدم')).id;
+ const base=facts.facts.filter(f=>![down,pct].includes(f.id)).map(f=>f.id==='U1'?'في {{U1}}':f.hint+' {{'+f.id+'}}').join(' · ');
+ const draft='مساحة تناسب نشاطك في كايرو بلازا، دي التفاصيل اللي تساعدك تختار. '+base+' · مقدم {{'+down+'}} بنسبة {{'+pct+'}}. ابعتلنا لو تحب تعرف تفاصيل الوحدة.';
+ assert.ok(renderMessage(draft,facts).includes('5%'));
+ assert.ok(renderMessage(draft.replace('مقدم {{'+down+'}} بنسبة {{'+pct+'}}','مقدم {{'+pct+'}} بقيمة {{'+down+'}}'),facts).includes('5%'));
+ assert.throws(()=>renderMessage(draft.replace('بنسبة {{'+pct+'}}','إجمالي السعر {{'+pct+'}}'),facts));
+ assert.throws(()=>renderMessage(draft.replace('مقدم {{'+down+'}}','إجمالي السعر {{'+down+'}}'),facts));
+});
