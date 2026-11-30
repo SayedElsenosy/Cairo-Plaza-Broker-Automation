@@ -17,7 +17,7 @@ with sync_playwright() as p:
   if path.startswith('/api/delivery-reports'):
    if not authorized:r.fulfill(status=401,json={'ok':False});return
    status='sent' if 'status=sent' in path else 'pending'
-   r.fulfill(json={'ok':True,'today':'2026-11-30','date':'2026-11-30','summary':[{'status':'sent','count':2},{'status':'pending','count':37}],'runtime':{'connection_enabled':True,'session_ready':True,'auto_enabled':True,'campaign_ready':True,'error_label':'انتهت مهلة الاتصال بواتساب قبل بدء الإرسال','daily_time':'13:10:00','gap_min':10,'gap_max':25,'daily_limit':100},'rows':[{'id':'1','group_name':'جروب التقرير <script>','kind':'auto','status':status,'attempts':0,'preflight_failures':0,'waiting_reason':'في الطابور؛ بانتظار تشغيل العامل والاتصال بواتساب','message':'نص رسالة تجريبي','history':[]}],'runs':[{'mode':'send','result':'failed','reason':'انتهت مهلة الاتصال بواتساب قبل بدء الإرسال','started_at':'2026-11-30T11:35:00Z','url':'https://github.com/SayedElsenosy/Cairo-Plaza-Broker-Automation/actions/runs/123'}],'total':1,'page':1,'pages':1});return
+   r.fulfill(json={'ok':True,'scope':'all' if 'scope=all' in path else 'active','today':'2026-11-30','date':'2026-11-30','summary':[{'status':'sent','count':2},{'status':'pending','count':37}],'runtime':{'connection_enabled':True,'session_ready':True,'auto_enabled':True,'campaign_ready':True,'error_label':'انتهت مهلة الاتصال بواتساب قبل بدء الإرسال','daily_time':'13:10:00','gap_min':10,'gap_max':25,'daily_limit':100},'rows':[{'id':'1','group_name':'جروب التقرير <script>','group_active':'scope=all' not in path,'kind':'auto','status':status,'attempts':0,'preflight_failures':0,'waiting_reason':'في الطابور؛ بانتظار تشغيل العامل والاتصال بواتساب','message':'نص رسالة تجريبي','history':[]}],'runs':[{'mode':'send','result':'failed','reason':'انتهت مهلة الاتصال بواتساب قبل بدء الإرسال','started_at':'2026-11-30T11:35:00Z','url':'https://github.com/SayedElsenosy/Cairo-Plaza-Broker-Automation/actions/runs/123'}],'total':1,'page':1,'pages':1});return
   if path=='/api/sender-dashboard':
    if not authorized:r.fulfill(status=401,json={'ok':False});return
    if r.request.method=='POST':
@@ -226,6 +226,8 @@ with sync_playwright() as p:
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  page.get_by_role('link',name='تقارير الإرسال',exact=True).click()
  page.locator('#reports-content').wait_for(state='visible')
+ assert page.locator('#reports-scope').input_value()=='active'
+ assert 'المفعّلة حاليًا فقط' in page.locator('#reports-scope-note').inner_text()
  assert 'مهلة الاتصال' in page.locator('#reports-diagnosis').inner_text()
  assert page.locator('#reports-summary .report-stat').count()==6
  assert '<script>' in page.locator('#reports-rows').inner_text()
@@ -234,6 +236,10 @@ with sync_playwright() as p:
  page.locator('#reports-status').select_option('sent');page.locator('#reports-apply').click()
  page.get_by_text('تم الإرسال — قبله واتساب',exact=True).wait_for()
  assert page.locator('#reports-runs a').get_attribute('href').endswith('/123')
+ page.locator('#reports-scope').select_option('all')
+ page.get_by_text('السجل والأعداد تشمل كل الجروبات، ومنها الموقوفة. ظهور سجل قديم لا يفعّل الإرسال.',exact=True).wait_for()
+ page.locator('#reports-rows > details > summary').click()
+ assert 'خارج الإرسال التلقائي' in page.locator('#reports-rows').inner_text()
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#reports-content').is_visible()

@@ -4,14 +4,16 @@
  const errors={interrupted_after_network_start:'انقطع العامل بعد بدء الإرسال؛ لا يُعاد تلقائيًا لمنع التكرار',provider_result_unknown_do_not_resend:'واتساب لم يؤكد النتيجة؛ راجع الجروب قبل إعادة الإرسال',interrupted_preflight:'توقف فحص العرض قبل الإرسال'};
  const fmt=value=>value?new Date(value).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'—';
  const node=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text;if(cls)e.className=cls;return e;};
- let page=1,busy=false,loaded=false;
+ let page=1,busy=false,loaded=false,refreshQueued=false;
  async function load(){
-  if(busy)return;busy=true;$('refresh').disabled=true;$('notice').textContent='جاري تحميل التقارير…';
+  if(busy){refreshQueued=true;return;}busy=true;$('refresh').disabled=true;$('notice').textContent='جاري تحميل التقارير…';
   try{
-   const q=new URLSearchParams({page:String(page),status:$('status').value,search:$('search').value.trim()});if($('date').value)q.set('date',$('date').value);
+   const requestedScope=$('scope').value,q=new URLSearchParams({page:String(page),scope:requestedScope,status:$('status').value,search:$('search').value.trim()});if($('date').value)q.set('date',$('date').value);
    const r=await fetch('/api/delivery-reports?'+q,{cache:'no-store'});
    if(r.status===401){$('content').hidden=true;$('notice').textContent='سجل الدخول بحساب الإدارة لعرض تقارير الإرسال.';return;}
    if(!r.ok)throw Error();const d=await r.json();loaded=true;$('content').hidden=false;$('date').value=d.date;
+   const scope=d.scope||requestedScope;
+   $('scope-note').textContent=scope==='all'?'السجل والأعداد تشمل كل الجروبات، ومنها الموقوفة. ظهور سجل قديم لا يفعّل الإرسال.':scope==='inactive'?'السجل والأعداد تخص الجروبات الموقوفة حاليًا؛ لا تدخل في الإرسال التلقائي.':'السجل والأعداد تخص الجروبات المفعّلة حاليًا فقط. الجروبات المعطّلة أو الموقوفة مؤقتًا مخفية.';
    $('summary').replaceChildren();
    for(const [key,title] of [['sent','تم الإرسال'],['failed','فشل'],['retry','إعادة محاولة'],['pending','في الانتظار'],['uncertain','تحتاج مراجعة'],['expired','انتهى اليوم']]){
     const card=node('div','', 'report-stat');card.append(node('strong',String(d.summary.find(x=>x.status===key)?.count||0)),node('span',title));$('summary').append(card);
@@ -30,6 +32,7 @@
     const box=node('details','', 'report-row'),head=node('summary','');
     head.append(node('strong',row.group_name),node('span',labels[row.status]||row.status,'status-badge'+(row.status==='sent'?' active':'')));
     const body=node('div','', 'report-body');
+    if(row.group_active===false)body.append(node('p','هذا الجروب خارج الإرسال التلقائي حاليًا؛ المعروض سجل سابق.','report-reason'));
     if(row.campaign_mismatch)body.append(node('p','تنبيه: المحتوى الذي أُرسل مختلف عن الحملة المحفوظة لهذا اليوم. النص أدناه هو المحتوى المسجل وقت الإرسال.','report-reason'));
     if(row.campaign_name)body.append(node('p','الحملة: '+row.campaign_name));
     const reason=errors[row.error]||row.error||row.waiting_reason||'';
@@ -47,9 +50,10 @@
    if(!d.runs.length)$('runs').append(node('p','لا توجد تشغيلات مسجلة لهذا التاريخ. بدأ تسجيل تفاصيل تشغيل العامل مع تحديث التقارير.'));
    $('page').textContent='صفحة '+d.page+' من '+d.pages+' · '+d.total+' نتيجة';$('prev').disabled=page===1;$('next').disabled=page>=d.pages;
    $('notice').textContent='آخر تحديث: '+fmt(new Date());
-  }catch{$('notice').textContent='تعذر تحميل التقارير. أعد المحاولة؛ البيانات السابقة محفوظة.';}finally{busy=false;$('refresh').disabled=false;}
+  }catch{$('notice').textContent='تعذر تحميل التقارير. أعد المحاولة؛ البيانات السابقة محفوظة.';}finally{busy=false;$('refresh').disabled=false;if(refreshQueued){refreshQueued=false;load();}}
  }
  $('refresh').onclick=()=>load();$('apply').onclick=()=>{page=1;load();};$('prev').onclick=()=>{page--;load();};$('next').onclick=()=>{page++;load();};
+ $('scope').onchange=()=>{page=1;load();};
  window.addEventListener('hashchange',()=>{if(location.hash==='#reports')load();});
  if(location.hash==='#reports')load();
  setInterval(()=>{if(location.hash==='#reports'&&loaded)load();},15000);

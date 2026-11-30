@@ -82,7 +82,9 @@ test('reports enforce login, validate filters, show confirmed vs uncertain sends
   assert.equal((await get()).code,401);authorized=true;
   assert.equal((await get('/api/delivery-reports?date=2026-02-31')).code,400);
   assert.equal((await get('/api/delivery-reports?status=oops')).code,400);
-  const [g]=await f.sql`INSERT INTO broker_groups(name) VALUES('synthetic <script>group</script>') RETURNING id`;
+  const [g]=await f.sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('synthetic <script>group</script>','123456@g.us',now(),true) RETURNING id`;
+  await f.sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(${g.id},'11:00',false)`;
+  await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('123456@g.us','synthetic')`;
   for(const status of ['sent','uncertain','pending']){
    const [j]=await f.sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid,status) VALUES(${g.id},${cairoDate()},'test','123456@g.us',${status}) RETURNING id`;
    if(status!=='pending')await f.sql`INSERT INTO wa_attempts(job_id,campaign_date,status,network_started,finished_at) VALUES(${j.id},${cairoDate()},${status},true,now())`;
@@ -95,6 +97,17 @@ test('reports enforce login, validate filters, show confirmed vs uncertain sends
   assert.match(all.body.runs[0].reason,/واتساب/);
   assert.equal((await get('/api/delivery-reports?status=sent')).body.total,1);
   assert.equal((await get('/api/delivery-reports?search=no-match')).body.total,0);
+  assert.equal((await get('/api/delivery-reports?scope=invalid')).code,400);
+  await f.sql`UPDATE broker_group_schedule_drafts SET paused=true WHERE group_id=${g.id}`;
+  const paused=await get();assert.equal(paused.body.scope,'active');assert.equal(paused.body.total,0);assert.deepEqual(paused.body.summary,[]);
+  const history=await get('/api/delivery-reports?scope=all');assert.equal(history.body.total,3);assert.equal(history.body.rows[0].group_active,false);assert.equal(history.body.summary.find(x=>x.status==='sent').count,1);
+  assert.equal((await get('/api/delivery-reports?scope=inactive&status=sent')).body.total,1);
+  await f.sql`UPDATE broker_group_schedule_drafts SET paused=false WHERE group_id=${g.id}`;
+  await f.sql`UPDATE broker_groups SET enabled=false WHERE id=${g.id}`;assert.equal((await get()).body.total,0);
+  await f.sql`UPDATE broker_groups SET enabled=true WHERE id=${g.id}`;
+  await f.sql`UPDATE whatsapp_group_directory SET active=false`;assert.equal((await get()).body.total,0);
+  await f.sql`UPDATE whatsapp_group_directory SET active=true`;assert.equal((await get()).body.total,3);
+  assert.equal((await f.sql`SELECT count(*)::int AS n FROM wa_jobs`)[0].n,3);
  }finally{await f.pg.close();}
 });
 test('probe never sends, logs precise connection failure and retains session',async()=>{
