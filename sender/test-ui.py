@@ -223,6 +223,17 @@ with sync_playwright() as p:
  assert page.locator('#sender-auto').is_enabled() and not page.locator('#sender-auto').is_checked()
  assert page.locator('#sender-manual').is_enabled() and not page.locator('#sender-manual').is_checked()
  assert 'تم ربط الرقم' in page.locator('#sender-connection-notice').inner_text()
+ state['connection'].update(status='idle',label='جلسة الرقم محفوظة · العامل في الانتظار',description='العامل يتصل بواتساب عند وجود إرسال مستحق ثم يغلق الاتصال.')
+ state['linked']=False;state['online']=True
+ page.reload();page.wait_for_load_state('networkidle')
+ assert 'العامل في الانتظار' in page.locator('#sender-state').inner_text()
+ assert 'QR' not in page.locator('#sender-pairing-help').inner_text()
+ assert page.locator('#wa-card').inner_text()=='جلسة الرقم محفوظة'
+ state['connection'].update(status='connection_error',label='جلسة الرقم محفوظة · تعذر اتصال عامل الإرسال',description='آخر محاولة اتصال للعامل انتهت بمهلة انتظار.')
+ page.reload();page.wait_for_load_state('networkidle')
+ assert 'مهلة انتظار' in page.locator('#sender-pairing-help').inner_text()
+ assert 'غير متصل' not in page.locator('#sender-state').inner_text()
+ assert page.locator('#wa-card').inner_text()=='تعذر اتصال العامل'
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  page.get_by_role('link',name='تقارير الإرسال',exact=True).click()
  page.locator('#reports-content').wait_for(state='visible')

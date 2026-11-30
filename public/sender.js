@@ -71,10 +71,17 @@
    }
    if(d.cloud?.stale)$('state').textContent+=' · تنبيه: مر أكثر من ٢٠ دقيقة بدون تشغيل ناجح أثناء وقت النشر؛ راجع GitHub Actions.';
    const connection=d.connection,command=connection?.control,pending=command&&!command.done_at;
+   $('state').dataset.autoEnabled=String(d.settings.auto_enabled);
+   $('state').dataset.connectionState=connection?.status||(d.linked?'connected':connection?.session_ready&&connection.enabled?'idle':connection&&!connection.enabled?'disconnected':'needs_link');
    if(connection){
     if(!connection.enabled)$('state').textContent=pending?'الإرسال متوقف · طلب '+(command.kind==='link'?'ربط جديد':'فصل الرقم')+' قيد التنفيذ':'الرقم مفصول عن المشروع · الإرسال متوقف';
     else if(connection.session_ready&&!d.online)$('state').textContent='جلسة الرقم محفوظة · '+$('state').textContent;
     else if(!connection.session_ready)$('state').textContent=pending?'الإرسال متوقف · جارٍ ربط الرقم':'جلسة الرقم تحتاج ربطًا · اضغط توليد QR جديد';
+    if(connection.label){
+     $('state').textContent=connection.label+' · النشر التلقائي '+(d.settings.auto_enabled?'مفعل':'متوقف');
+     if(connection.last_connected_at)$('state').textContent+=' · آخر اتصال ناجح بواتساب: '+new Date(connection.last_connected_at).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'});
+     if(d.cloud?.stale)$('state').textContent+=' · تنبيه: تشغيل العامل متأخر؛ راجع تقارير الإرسال.';
+    }
     if(pending)$('connection-notice').textContent=command.result==='failed'?'تعذر الاتصال؛ اضغط متابعة الربط لإعادة المحاولة.':command.result==='waiting_scan'?'امسح QR من واتساب ← الأجهزة المرتبطة ← ربط جهاز.':command.result==='starting'?'بدأ طلب التشغيل الآن؛ انتظر تجهيز الاتصال وظهور QR.':command.result==='processing'?'جارٍ تجهيز اتصال واتساب…':'الطلب محفوظ؛ اضغط متابعة الربط لبدء التشغيل الآن. الإرسال مقفول.';
     else if(command?.result==='failed')$('connection-notice').textContent='توقف الطلب بعد ٣ محاولات. اضغط الزر لإعادة الطلب؛ الإرسال لا يزال متوقفًا.';
     else if(command?.result==='linked')$('connection-notice').textContent='تم ربط الرقم. فعّل الإرسال من إعدادات الإرسال عندما تكون جاهزًا.';
@@ -88,8 +95,8 @@
    const pairing=pending&&command.kind==='link';
    $('pairing-placeholder').hidden=!$('qr').hidden;
    $('pairing-placeholder').classList.toggle('is-loading',Boolean(pairing));
-   $('pairing-title').textContent=pairing?'جارٍ تجهيز رمز الربط…':connection?.session_ready&&connection.enabled?'الرقم مرتبط بالمشروع':connection&&!connection.enabled?'الرقم مفصول':'اربط رقمك بواتساب';
-   $('pairing-help').textContent=pairing?'ستظهر الصورة هنا تلقائيًا. يمكنك متابعة الربط بنفس الزر دون بدء طلب جديد.':'اضغط توليد QR جديد، ثم امسحه من الأجهزة المرتبطة في تطبيق واتساب.';
+   $('pairing-title').textContent=pairing?'جارٍ تجهيز رمز الربط…':connection?.session_ready&&connection.enabled?'جلسة الرقم محفوظة':connection&&!connection.enabled?'الرقم مفصول':'اربط رقمك بواتساب';
+   $('pairing-help').textContent=pairing?'ستظهر الصورة هنا تلقائيًا. يمكنك متابعة الربط بنفس الزر دون بدء طلب جديد.':connection?.description|| (connection?.session_ready&&connection.enabled?'عامل الإرسال يتصل وقت الحاجة ثم يغلق الاتصال، وتظل الجلسة محفوظة. لا تحتاج QR جديدًا.':'اضغط توليد QR جديد، ثم امسحه من الأجهزة المرتبطة في تطبيق واتساب.');
    showQrExpiry();
    $('sync').textContent='الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' · جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' · آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');
    $('directory').replaceChildren();for(const w of d.directory)$('directory').append(element('p','',w.subject));$('import').disabled=!d.directory.length;

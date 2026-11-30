@@ -5,6 +5,7 @@ import {validId,validGroup,validSettings} from '../src/sender-settings.mjs';
 import {importDirectory} from '../src/import-groups.mjs';
 import {requestConnectionControl} from '../src/connection-control.mjs';
 import {triggerConnection} from '../src/connection-trigger.mjs';
+import {whatsappStatus} from '../src/whatsapp-status.mjs';
 export function createSenderDashboard({dbFactory=database,authorize=admin,trigger=triggerConnection}={}){return async function handler(req,res){
  privateHeaders(res);
  try{
@@ -14,7 +15,7 @@ export function createSenderDashboard({dbFactory=database,authorize=admin,trigge
   if(req.method==='GET'){
    await sql`UPDATE wa_link_state SET qr_data_url=NULL,qr_expires_at=NULL WHERE id=1 AND qr_expires_at<=now()`;
    const [settings]=await sql`SELECT w.auto_enabled,w.manual_enabled,w.gap_min,w.gap_max,w.daily_limit,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1`;
-   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at,copy_engine,copy_detail,copy_checked_at,cloud_run_at,cloud_success_at,cloud_result,cloud_mode,connection_enabled,session_ready,control_generation::text FROM wa_link_state WHERE id=1`;
+   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at,copy_engine,copy_detail,copy_checked_at,cloud_run_at,cloud_success_at,cloud_result,cloud_error,cloud_mode,connection_enabled,session_ready,last_connected_at,control_generation::text FROM wa_link_state WHERE id=1`;
    const [control]=await sql`SELECT kind,result,attempts,done_at,retry_at FROM wa_commands WHERE kind IN ('disconnect','link') AND generation=${wa.control_generation}::bigint ORDER BY id DESC LIMIT 1`;
    const online=Boolean(wa?.heartbeat_at&&Date.now()-new Date(wa.heartbeat_at).getTime()<60000);
    const directory=await sql`SELECT jid,subject,updated_at FROM whatsapp_group_directory WHERE active ORDER BY subject`;
@@ -27,7 +28,7 @@ export function createSenderDashboard({dbFactory=database,authorize=admin,trigge
    const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
    const cloud={last_run:wa?.cloud_run_at,last_success:wa?.cloud_success_at,result:wa?.cloud_result,mode:wa?.cloud_mode,
     stale:Boolean(settings.auto_enabled&&clock>=settings.daily_time.slice(0,5)&&(!wa?.cloud_success_at||Date.now()-new Date(wa.cloud_success_at)>20*60000))};
-   return res.status(200).json({ok:true,settings,cloud,connection:{enabled:wa.connection_enabled,session_ready:wa.session_ready,control:control||null},copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,qr_expires_at:wa.qr_expires_at,directory,groups,sync});
+   return res.status(200).json({ok:true,settings,cloud,connection:{enabled:wa.connection_enabled,session_ready:wa.session_ready,control:control||null,last_connected_at:wa.last_connected_at,...whatsappStatus(wa,online,control)},copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,qr_expires_at:wa.qr_expires_at,directory,groups,sync});
   }
   const b=req.body||{};
   if(b.action==='disconnect'||b.action==='qr'){
