@@ -11,3 +11,16 @@ See [Arabic setup and limitations](sender/README.ar.md). Apply migration 008 aft
 Run `npm test` from this directory. For the sender, install with `npm ci --ignore-scripts --prefix sender` and run `npm test --prefix sender`. Keep this entire project on the sender machine because it imports the shared `src` pipeline. No incoming HTTP service is started by sender.
 
 Deployment verified on 2026-11-28: migration 008 applied to the existing Neon production database, dashboard published to its existing Vercel project, scoped sender-token update deployed to the existing Offer Generator Worker, and the local sender is running with automatic and manual sending disabled. Live plans and inventory reads passed. QR generation was observed; WhatsApp account pairing and actual message delivery remain unverified until the owner scans the QR. Never interpret a generated QR as a connected account.
+
+## فصل الرقم وتوليد QR من الداشبورد
+
+طبّق `db/014_connection_controls.sql` مرة واحدة قبل نشر هذا الإصدار. لا يغيّر التحديث مفاتيح الإرسال الحالية أو جلسة الرقم المتصل.
+
+من **ربط الواتساب ← الربط والمزامنة**:
+
+- **فصل الرقم** يقفل الإرسال التلقائي واليدوي فور حفظ الطلب، ثم يفصل جهاز المشروع المرتبط ويحذف جلسته المشفرة من Neon بعد تأكيد الفصل. لا يحذف حساب واتساب من الهاتف أو الجروبات أو الحملات المحفوظة.
+- **توليد QR جديد** يقفل الإرسال ويستبدل جلسة المشروع السابقة، ثم يعرض رمزًا يتحدث تلقائيًا. انتظر دورة العامل التالية (عادة نحو ٥ دقائق، وقد تتأخر) وامسح الرمز من الأجهزة المرتبطة في تطبيق واتساب. مهلة المسح ٣ دقائق لكل محاولة؛ يوجد حد أقصى ٣ محاولات، ثم اطلب الربط مجددًا عند الحاجة.
+- يمكنك ضغط **فصل الرقم** أثناء انتظار مسح QR لإلغاء طلب الربط السابق.
+- بعد نجاح الربط، يظل الإرسال مقفولًا حتى تفعّله من إعدادات الإرسال. تظل أسماء الجروبات وربطها والحملات محفوظة، ويُحدَّث دليل الجروبات للحساب الجديد.
+
+الأوامر تمر عبر Neon ويعالجها نفس عامل GitHub الموجود تحت قفل الجلسة. لا يحتاج هذا التحديث أسرارًا جديدة أو اتصالًا واردًا لجهازك. التشغيل اليدوي `dry_run=true` لا ينفذ أوامر الربط أو الفصل ولا يتصل بواتساب.

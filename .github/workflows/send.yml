@@ -26,6 +26,7 @@ jobs:
       OFFER_API_TOKEN: ${{ secrets.OFFER_API_TOKEN }}
       SENDER_SEND_ENABLED: ${{ vars.BROKER_SEND_ENABLED }}
       REQUEST_LIVE: ${{ (github.event_name == 'schedule' || inputs.dry_run == false) && vars.BROKER_SEND_ENABLED == 'true' }}
+      REQUEST_MANAGEMENT: ${{ github.event_name == 'schedule' || inputs.dry_run == false }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -37,6 +38,9 @@ jobs:
       - run: npm ci --ignore-scripts --omit=dev --prefix sender
       - name: Inspect or process one group
         run: |
+          if [ "$REQUEST_MANAGEMENT" = "true" ]; then
+            node sender/src/cloud.mjs --manage
+          fi
           if [ "$REQUEST_LIVE" = "true" ]; then
             node sender/src/cloud.mjs --send
           else

@@ -4,13 +4,13 @@ import {PGlite} from '@electric-sql/pglite';
 import {readFile} from 'node:fs/promises';
 import {runCloud,directDatabaseUrl} from '../src/cloud-runner.mjs';
 import {cairoDate} from '../../src/offer-client.mjs';
-async function fixture(){
+export async function cloudFixture(){
  const pg=new PGlite();
- for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety']){
+ for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety','014_connection_controls']){
   await pg.exec(await readFile(new URL('../../db/'+name+'.sql',import.meta.url),'utf8'));
  }
  function tag(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(tag(tx)));return sql;}
- const sql=tag(pg);return {pg,sql,db:{sql,heartbeat:async()=>{}}};
+ const sql=tag(pg);await sql`UPDATE wa_link_state SET session_ready=true`;return {pg,sql,db:{sql,heartbeat:async()=>{}}};
 }
 test('rejects pooled URL without exposing credentials',()=>{
  assert.equal(directDatabaseUrl('postgres://u:private@ep-one.neon.tech/db'),'postgres://u:private@ep-one.neon.tech/db');
@@ -18,7 +18,7 @@ test('rejects pooled URL without exposing credentials',()=>{
  assert.throws(()=>directDatabaseUrl('https://example.com'));
 });
 test('dry-run and idle paths never construct a WhatsApp connection; expired QR is erased',async()=>{
- const f=await fixture();try{
+ const f=await cloudFixture();try{
  await f.sql`UPDATE wa_link_state SET qr_data_url='private',qr_expires_at=now()-interval '1 minute'`;
  const makeWhatsApp=()=>{throw Error('must never connect')};
  assert.equal(await runCloud({db:f.db,env:{},makeWhatsApp}),'dry_run_idle');
@@ -29,7 +29,7 @@ test('dry-run and idle paths never construct a WhatsApp connection; expired QR i
  }finally{await f.pg.close();}
 });
 test('one invocation processes one mocked group, persists pacing and always closes',async()=>{
- const f=await fixture();try{
+ const f=await cloudFixture();try{
  for(const jid of ['123456@g.us','234567@g.us']){
   const [g]=await f.sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES(${jid},${jid},now(),true) RETURNING id`;
   await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES(${jid},'synthetic')`;
@@ -49,7 +49,7 @@ test('one invocation processes one mocked group, persists pacing and always clos
  }finally{await f.pg.close();}
 });
 test('link and failed connections clear QR and close even when waiting fails',async()=>{
- const f=await fixture();try{
+ const f=await cloudFixture();try{
  let stops=0;
  const makeWhatsApp=async()=>({start:async()=>{},stop:async()=>{stops++},isLinked:()=>false});
  await assert.rejects(()=>runCloud({db:f.db,env:{},mode:'link',dryRun:false,makeWhatsApp,wait:async()=>{throw Error('mock timeout')}}));
@@ -59,7 +59,7 @@ test('link and failed connections clear QR and close even when waiting fails',as
 });
 
 test('manual link services pending refresh, clears QR and never invokes send',async()=>{
- const f=await fixture();try{
+ const f=await cloudFixture();try{
  await f.sql`INSERT INTO wa_commands(kind) VALUES('refresh-groups')`;
  let refreshes=0,stops=0;
  const makeWhatsApp=async()=>({

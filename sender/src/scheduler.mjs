@@ -21,7 +21,7 @@ export async function dueJob(sql,at=new Date()){
  LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id
  CROSS JOIN wa_sender_settings w CROSS JOIN wa_link_state r CROSS JOIN campaign_settings c
  WHERE w.id=1 AND r.id=1 AND c.id=1 AND j.campaign_date=${date}::date
- AND j.status IN ('pending','retry') AND j.retry_at<=now() AND r.next_send_at<=now()
+ AND j.status IN ('pending','retry') AND j.retry_at<=now() AND r.next_send_at<=now() AND r.connection_enabled AND r.session_ready
  AND g.enabled AND g.provider_group_id=j.jid AND g.permission_verified_at IS NOT NULL
  AND (SELECT count(*) FROM wa_attempts WHERE campaign_date=${date}::date AND network_started)<w.daily_limit
  AND ((j.kind='test' AND w.manual_enabled) OR (j.kind='auto' AND w.auto_enabled AND s.paused=false
@@ -63,7 +63,7 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
    // Cloud workers inspect durable eligibility before opening a WhatsApp socket.
    const job=await dueJob(sql,at);
    if(!wa.isLinked())return job;
-   const commands=await sql`SELECT id FROM wa_commands WHERE done_at IS NULL ORDER BY id LIMIT 1`;
+   const commands=await sql`SELECT id FROM wa_commands WHERE done_at IS NULL AND kind='refresh-groups' ORDER BY id LIMIT 1`;
    if(commands.length){try{await wa.refreshGroups();await sql`UPDATE wa_commands SET done_at=now(),result='ok' WHERE id=${commands[0].id}`;}catch{await sql`UPDATE wa_commands SET done_at=now(),result='failed' WHERE id=${commands[0].id}`;}}
    if(!job)return;
    await sql`UPDATE wa_jobs SET status='preparing',updated_at=now() WHERE id=${job.id}`;
@@ -77,9 +77,9 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
     reserve:()=>sql.transaction(async db=>{
      const [s]=await db`SELECT w.*,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1 FOR UPDATE OF w`;
      const [g]=await db`SELECT g.*,s.paused FROM broker_groups g LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id WHERE g.id=${job.group_id}`;
-     const [runtime]=await db`SELECT next_send_at FROM wa_link_state WHERE id=1`;
+     const [runtime]=await db`SELECT next_send_at,connection_enabled FROM wa_link_state WHERE id=1`;
      const [count]=await db`SELECT count(*)::int AS n FROM wa_attempts WHERE campaign_date=${date}::date AND network_started`;
-     if(!g||!allowed(s,g,job,now())||!wa.isLinked()||new Date(runtime.next_send_at)>now()||count.n>=s.daily_limit||(job.kind==='auto'&&s.daily_time.slice(0,5)>cairoTime(now()))){await db`UPDATE wa_jobs SET status='pending',updated_at=now() WHERE id=${job.id}`;return null;}
+     if(!g||!runtime.connection_enabled||!allowed(s,g,job,now())||!wa.isLinked()||new Date(runtime.next_send_at)>now()||count.n>=s.daily_limit||(job.kind==='auto'&&s.daily_time.slice(0,5)>cairoTime(now()))){await db`UPDATE wa_jobs SET status='pending',updated_at=now() WHERE id=${job.id}`;return null;}
      const messageId=randomBytes(16).toString('hex').toUpperCase(),gap=gapMs(s,random);
      const [attempt]=await db`INSERT INTO wa_attempts(job_id,campaign_date,status,network_started,message_id) VALUES(${job.id},${date}::date,'sending',true,${messageId}) RETURNING id`;
      await db`UPDATE wa_jobs SET status='sending',message_id=${messageId},attempts=attempts+1,error=NULL,updated_at=now() WHERE id=${job.id}`;

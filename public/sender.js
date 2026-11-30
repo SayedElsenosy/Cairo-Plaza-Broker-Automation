@@ -1,6 +1,6 @@
 (()=>{
  const $=id=>document.getElementById('sender-'+id),api='/api/sender-dashboard',pageSize=12;
- let data=null,running=false,page=1,settingsDirty=false,savingGroups=false;const drafts=new Map(),opened=new Set();
+ let data=null,running=false,page=1,settingsDirty=false,savingGroups=false,connectionBusy=false;const drafts=new Map(),opened=new Set();
  const notice=text=>$('notice').textContent=text;
  const states={sent:'قبل واتساب الرسالة',retry:'إعادة بعد ٣٠ دقيقة',failed:'توقف التحقق بعد ٣ محاولات — راجع السبب',pending:'في الانتظار',preparing:'جاري التحقق',sending:'جاري الإرسال',uncertain:'نتيجة غير مؤكدة — راجع واتساب',expired:'انتهى اليوم'};
  async function post(body){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.status||'failed');return d;}
@@ -70,6 +70,19 @@
     $('state').textContent+=' · آخر تشغيل ناجح: '+(d.cloud.last_success?new Date(d.cloud.last_success).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'لا يوجد')+(d.cloud.mode==='dry-run'?' (فحص بدون إرسال)':'');
    }
    if(d.cloud?.stale)$('state').textContent+=' · تنبيه: مر أكثر من ٢٠ دقيقة بدون تشغيل ناجح أثناء وقت النشر؛ راجع GitHub Actions.';
+   const connection=d.connection,command=connection?.control,pending=command&&!command.done_at;
+   if(connection){
+    if(!connection.enabled)$('state').textContent=pending?'الإرسال متوقف · طلب '+(command.kind==='link'?'ربط جديد':'فصل الرقم')+' قيد التنفيذ':'الرقم مفصول عن المشروع · الإرسال متوقف';
+    else if(connection.session_ready&&!d.online)$('state').textContent='جلسة الرقم محفوظة · '+$('state').textContent;
+    else if(!connection.session_ready)$('state').textContent=pending?'الإرسال متوقف · جارٍ ربط الرقم':'جلسة الرقم تحتاج ربطًا · اضغط توليد QR جديد';
+    if(pending)$('connection-notice').textContent=command.result==='failed'?'تعذر التنفيذ؛ ستتم إعادة المحاولة في الدورة التالية. يمكنك طلب الربط أو الفصل مجددًا.':command.result==='waiting_scan'?'جاري توليد وتحديث QR؛ امسحه من تطبيق واتساب خلال المهلة.':'الطلب محفوظ؛ بانتظار العامل السحابي. الإرسال مقفول.';
+    else if(command?.result==='failed')$('connection-notice').textContent='توقف الطلب بعد ٣ محاولات. اضغط الزر لإعادة الطلب؛ الإرسال لا يزال متوقفًا.';
+    else if(command?.result==='linked')$('connection-notice').textContent='تم ربط الرقم. فعّل الإرسال من إعدادات الإرسال عندما تكون جاهزًا.';
+    else if(command?.result==='disconnected')$('connection-notice').textContent='تم فصل الرقم. اضغط توليد QR جديد لإعادة الربط.';
+    $('disconnect').disabled=connectionBusy||!connection.enabled&&!connection.session_ready&&!pending;
+    $('generate-qr').disabled=connectionBusy||Boolean(pending&&command.kind==='link'&&command.result!=='failed');
+    $('auto').disabled=$('manual').disabled=!connection.enabled||!connection.session_ready||Boolean(pending);
+   }
    if(d.qr&&/^data:image\/png;base64,/.test(d.qr)){$('qr').src=d.qr;$('qr').hidden=false;}else{$('qr').hidden=true;$('qr').removeAttribute('src');}
    $('sync').textContent='الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' · جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' · آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');
    $('directory').replaceChildren();for(const w of d.directory)$('directory').append(element('p','',w.subject));$('import').disabled=!d.directory.length;
@@ -78,6 +91,21 @@
   }catch{notice('تعذر تحديث البيانات. تحقق من الاتصال ثم أعد المحاولة.');}finally{running=false;}
  }
  $('settings-view').addEventListener('input',()=>{settingsDirty=true;$('save').textContent='حفظ التعديلات';});
+ async function connectionAction(action){
+  if(connectionBusy)return;connectionBusy=true;$('disconnect').disabled=$('generate-qr').disabled=true;
+  try{
+   await post({action});settingsDirty=false;$('auto').checked=$('manual').checked=false;
+   $('connection-notice').textContent=action==='qr'?'تم طلب QR جديد وإيقاف الإرسال. انتظر ظهور الرمز هنا.':'تم طلب فصل الرقم وإيقاف الإرسال. بانتظار تأكيد العامل.';
+   await load();
+  }catch{$('connection-notice').textContent='تعذر حفظ الطلب. تحقق من الاتصال ثم أعد المحاولة.';}
+  finally{
+   connectionBusy=false;const c=data?.connection,cmd=c?.control,pending=cmd&&!cmd.done_at;
+   $('disconnect').disabled=Boolean(c&&!c.enabled&&!c.session_ready&&!pending);
+   $('generate-qr').disabled=Boolean(pending&&cmd.kind==='link'&&cmd.result!=='failed');
+  }
+ }
+ $('disconnect').onclick=()=>connectionAction('disconnect');
+ $('generate-qr').onclick=()=>connectionAction('qr');
  $('select-all').addEventListener('change',()=>{
   const selected=$('select-all').checked,groups=eligible();
   for(const g of groups)drafts.set(g.id,{...effective(g),enabled:selected,permitted:selected,paused:!selected});

@@ -23,6 +23,10 @@ with sync_playwright() as p:
      for draft in b['groups']:
       group=next(g for g in state['groups'] if g['id']==draft['groupId']);group.update({k:v for k,v in draft.items() if k!='groupId'})
     if b.get('action')=='settings':state['settings'].update(auto_enabled=b['auto'],manual_enabled=b['manual'],gap_min=b['min'],gap_max=b['max'],daily_limit=b['limit'])
+    if b.get('action') in ['qr','disconnect']:
+     state['connection']={'enabled':False,'session_ready':True,'control':{'kind':'link' if b['action']=='qr' else 'disconnect','result':None,'done_at':None}}
+     state['settings'].update(auto_enabled=False,manual_enabled=False)
+     state['qr']=None;state['linked']=False
     r.fulfill(json={'ok':True});return
    r.fulfill(json=state);return
   if path=='/api/campaigns':
@@ -185,6 +189,34 @@ with sync_playwright() as p:
  assert 'غير محفوظ' not in page.locator('#sender-selection').inner_text()
  assert not page.locator('#sender-select-all').is_checked()
  page.set_viewport_size({'width':390,'height':844})
+ assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
+ state['connection']={'enabled':True,'session_ready':True,'control':None}
+ page.goto('https://sender-test.invalid/#whatsapp');page.wait_for_load_state('networkidle')
+ page.locator('#sender-generate-qr').click()
+ page.get_by_text('الطلب محفوظ؛ بانتظار العامل السحابي. الإرسال مقفول.',exact=True).wait_for()
+ assert posts[-1]['action']=='qr'
+ assert page.locator('#sender-generate-qr').is_disabled()
+ assert page.locator('#sender-disconnect').is_enabled()
+ assert page.locator('#sender-auto').is_disabled() and not page.locator('#sender-auto').is_checked()
+ assert page.locator('#sender-manual').is_disabled() and not page.locator('#sender-manual').is_checked()
+ state['connection']['enabled']=True;state['connection']['session_ready']=False
+ state['connection']['control']['result']='waiting_scan'
+ state['qr']='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE9sAAAAASUVORK5CYII='
+ page.reload();page.wait_for_load_state('networkidle')
+ assert page.locator('#sender-qr').is_visible()
+ page.locator('#sender-disconnect').click()
+ page.get_by_text('الطلب محفوظ؛ بانتظار العامل السحابي. الإرسال مقفول.',exact=True).wait_for()
+ assert posts[-1]['action']=='disconnect' and not page.locator('#sender-qr').is_visible()
+ state['connection']={'enabled':False,'session_ready':False,'control':{'kind':'disconnect','result':'disconnected','done_at':'2026-11-29'}}
+ page.reload();page.wait_for_load_state('networkidle')
+ assert page.locator('#sender-disconnect').is_disabled()
+ assert page.locator('#sender-generate-qr').is_enabled()
+ assert 'تم فصل الرقم' in page.locator('#sender-connection-notice').inner_text()
+ state['connection']={'enabled':True,'session_ready':True,'control':{'kind':'link','result':'linked','done_at':'2026-11-29'}}
+ page.reload();page.wait_for_load_state('networkidle')
+ assert page.locator('#sender-auto').is_enabled() and not page.locator('#sender-auto').is_checked()
+ assert page.locator('#sender-manual').is_enabled() and not page.locator('#sender-manual').is_checked()
+ assert 'تم ربط الرقم' in page.locator('#sender-connection-notice').inner_text()
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  authorized=False;page.reload();page.wait_for_load_state('networkidle')
  assert not page.locator('#sender-panel').is_visible()

@@ -3,6 +3,7 @@ import {database} from '../src/db.mjs';
 import {cairoDate} from '../src/offer-client.mjs';
 import {validId,validGroup,validSettings} from '../src/sender-settings.mjs';
 import {importDirectory} from '../src/import-groups.mjs';
+import {requestConnectionControl} from '../src/connection-control.mjs';
 export function createSenderDashboard({dbFactory=database,authorize=admin}={}){return async function handler(req,res){
  privateHeaders(res);
  try{
@@ -12,10 +13,11 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
   if(req.method==='GET'){
    await sql`UPDATE wa_link_state SET qr_data_url=NULL,qr_expires_at=NULL WHERE id=1 AND qr_expires_at<=now()`;
    const [settings]=await sql`SELECT w.auto_enabled,w.manual_enabled,w.gap_min,w.gap_max,w.daily_limit,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1`;
-   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at,copy_engine,copy_detail,copy_checked_at,cloud_run_at,cloud_success_at,cloud_result,cloud_mode FROM wa_link_state WHERE id=1`;
+   const [wa]=await sql`SELECT linked,detail,heartbeat_at,qr_data_url,qr_expires_at,copy_engine,copy_detail,copy_checked_at,cloud_run_at,cloud_success_at,cloud_result,cloud_mode,connection_enabled,session_ready,control_generation::text FROM wa_link_state WHERE id=1`;
+   const [control]=await sql`SELECT kind,result,attempts,done_at,retry_at FROM wa_commands WHERE kind IN ('disconnect','link') AND generation=${wa.control_generation}::bigint ORDER BY id DESC LIMIT 1`;
    const online=Boolean(wa?.heartbeat_at&&Date.now()-new Date(wa.heartbeat_at).getTime()<60000);
    const directory=await sql`SELECT jid,subject,updated_at FROM whatsapp_group_directory WHERE active ORDER BY subject`;
-   const [sync]=await sql`SELECT count(*) FILTER(WHERE done_at IS NULL)::int AS pending,max(done_at) AS last_completed FROM wa_commands`;
+   const [sync]=await sql`SELECT count(*) FILTER(WHERE done_at IS NULL)::int AS pending,max(done_at) AS last_completed FROM wa_commands WHERE kind='refresh-groups'`;
    const groups=await sql`SELECT g.id::text,g.name,g.enabled,g.provider_group_id AS jid,g.permission_verified_at IS NOT NULL AS permitted,s.paused,
     (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.campaign_date=${cairoDate()}::date AND j.kind='auto' ORDER BY id DESC LIMIT 1) AS today_status,
     (SELECT status FROM wa_jobs j WHERE j.group_id=g.id AND j.kind='test' ORDER BY id DESC LIMIT 1) AS test_status,
@@ -24,14 +26,20 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
    const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
    const cloud={last_run:wa?.cloud_run_at,last_success:wa?.cloud_success_at,result:wa?.cloud_result,mode:wa?.cloud_mode,
     stale:Boolean(settings.auto_enabled&&clock>=settings.daily_time.slice(0,5)&&(!wa?.cloud_success_at||Date.now()-new Date(wa.cloud_success_at)>20*60000))};
-   return res.status(200).json({ok:true,settings,cloud,copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,directory,groups,sync});
+   return res.status(200).json({ok:true,settings,cloud,connection:{enabled:wa.connection_enabled,session_ready:wa.session_ready,control:control||null},copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,directory,groups,sync});
   }
   const b=req.body||{};
+  if(b.action==='disconnect'||b.action==='qr'){
+   const command=await requestConnectionControl(sql,b.action==='qr'?'link':'disconnect');
+   return res.status(202).json({ok:true,status:'queued',command});
+  }
   if(b.action==='import-groups')return res.status(200).json({ok:true,...await importDirectory(sql)});
   if(b.action==='settings'){
    if(!validSettings(b))return res.status(400).json({ok:false,status:'invalid_settings'});
-   await sql`UPDATE wa_sender_settings SET auto_enabled=${b.auto},manual_enabled=${b.manual},gap_min=${b.min},gap_max=${b.max},daily_limit=${b.limit} WHERE id=1`;
-   return res.status(200).json({ok:true});
+   const rows=await sql`UPDATE wa_sender_settings SET auto_enabled=${b.auto},manual_enabled=${b.manual},gap_min=${b.min},gap_max=${b.max},daily_limit=${b.limit}
+    WHERE id=1 AND (NOT ${b.auto||b.manual} OR EXISTS(SELECT 1 FROM wa_link_state r WHERE r.id=1 AND r.connection_enabled AND r.session_ready
+    AND NOT EXISTS(SELECT 1 FROM wa_commands c WHERE c.generation=r.control_generation AND c.kind IN ('disconnect','link') AND c.done_at IS NULL))) RETURNING id`;
+   return res.status(rows.length?200:409).json({ok:rows.length===1,status:rows.length?'saved':'connection_required'});
   }
   if(b.action==='refresh'){
    await sql`INSERT INTO wa_commands(kind) SELECT 'refresh-groups' WHERE NOT EXISTS(SELECT 1 FROM wa_commands WHERE done_at IS NULL)`;
