@@ -9,15 +9,40 @@ export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
  const base=new URL(baseUrl);
  if(base.protocol!=='https:'||base.username||base.password||base.search||base.hash||base.pathname!=='/'||typeof token!=='string'||token.length<32)throw Error('Configure secure offer service');
  async function call(path,body){
-  const res=await fetchImpl(new URL(path,base),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,Accept:path.endsWith('/offer')?'application/pdf':'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000)});
-  if(!res.ok)throw Error('Offer service rejected request: '+res.status);
+  const res=await fetchImpl(new URL(path,base),{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,Accept:'application/json',...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(55000)});
+  if(!res.ok){
+   const detail=await res.clone().json().catch(()=>({}));
+   throw Object.assign(Error('Offer service rejected request: '+res.status),{stage:new URL(path,base).pathname.split('/').at(-1),providerStatus:res.status,providerCode:Number.isInteger(detail.error_code)?detail.error_code:undefined});
+  }
   return res;
  }
  const client={
   async plans(){const r=await call('/api/broker/v1/plans');const j=await r.json();if(!Array.isArray(j.plans)||!j.plans.every(p=>typeof p.id==='string'&&typeof p.name==='string'&&Number.isInteger(p.months)))throw Error('Invalid payment plans');return j.plans;},
-  async inventory(date,planId){const params=new URLSearchParams({date});if(planId)params.set('planId',planId);const r=await call('/api/broker/v1/inventory?'+params);const j=await r.json();if(j.date!==date||!Array.isArray(j.units))throw Error('Invalid inventory envelope');return j.units;},
+  async inventory(date,planId){const params=new URLSearchParams({date,format:'node-v1'});if(planId)params.set('planId',planId);const r=await call('/api/broker/v1/inventory?'+params);const j=await r.json();if(j.date!==date||!Array.isArray(j.units))throw Error('Invalid inventory envelope');
+   if(j.format==='node-v1'){
+    if(!j.plan||j.plan.id!==planId)throw Error('Inventory plan differs from floor policy');
+    const {brokerSchedule,brokerSnapshot}=await import('./vendor/offer-engine.mjs');
+    const when=new Date(date+'T12:00:00Z');
+    return (await Promise.all(j.units.map(async u=>{try{return {...await brokerSnapshot(u,j.plan,brokerSchedule(u,j.plan,when)),status:'AVAILABLE'};}catch{return null;}}))).filter(Boolean);
+   }return j.units;},
   async message(date,catalog,correction){const r=await call('/api/broker/v1/marketing',{date,mode:'full',correction,facts:catalog.facts.filter(f=>f.id.startsWith('U')).map(f=>({id:f.id,text:f.id==='U0'?f.text.split(' في الدور ')[0]:f.hint,hint:f.hint,placeholder:'{{'+f.id+'}}'})),required:catalog.required});const j=await r.json();if(j.ok!==true||typeof j.post!=='string')throw Error('Full AI message unavailable');return j.post;},
-  async pdf(c){const r=await call('/api/broker/v1/offer',{date:c.date,code:c.code,floor:c.floor,planId:c.snapshot.plan.id,snapshotHash:c.snapshotHash});return {snapshotHash:r.headers.get('x-offer-snapshot-sha256'),contentType:r.headers.get('content-type')?.split(';')[0],bytes:new Uint8Array(await r.arrayBuffer())};}
+  async pdf(c){const r=await call('/api/broker/v1/offer',{date:c.date,code:c.code,floor:c.floor,planId:c.snapshot.plan.id,snapshotHash:c.snapshotHash});const snapshotHash=r.headers.get('x-offer-snapshot-sha256');
+   if(r.headers.get('content-type')?.includes('application/json')){
+    if(snapshotHash!==c.snapshotHash)throw Error('Offer snapshot differs from preview');
+    const data=await r.json();
+    if(data.language!=='ar'||data.offer?.unit?.code!==c.code||data.offer?.issuedAt!==c.date||!Array.isArray(data.offer?.schedules)||data.offer.schedules.length!==1)throw Error('Invalid verified PDF input');
+    const kinds={DOWN_PAYMENT:'down_payment',SECOND_DOWN_PAYMENT:'other',INSTALLMENT:'installment',MAINTENANCE:'maintenance'};
+    const payments=data.offer.schedules[0].rows?.map(r=>{
+     if(!/^[0-9]+(?:\.[0-9]{1,2})?$/.test(r.amount)||!kinds[r.type]||typeof r.due!=='string')throw Error('Invalid verified payment');
+     const [whole,decimal='']=r.amount.split('.'),amountMinor=Number(whole)*100+Number(decimal.padEnd(2,'0'));
+     if(!Number.isSafeInteger(amountMinor))throw Error('Invalid verified payment');
+     return {kind:kinds[r.type],amountMinor,dueDate:r.due};
+    }).filter(r=>r.amountMinor>0);
+    if(JSON.stringify(payments)!==JSON.stringify(c.snapshot.plan.payments))throw Error('PDF payments differ from verified preview');
+    const {createArabicOfferPdf}=await import('./vendor/offer-engine.mjs');
+    return {snapshotHash,contentType:'application/pdf',bytes:await createArabicOfferPdf(data.offer)};
+   }
+   return {snapshotHash,contentType:r.headers.get('content-type')?.split(';')[0],bytes:new Uint8Array(await r.arrayBuffer())};}
  };
  client.floorInventory=date=>floorInventory(client,date);return client;
 }

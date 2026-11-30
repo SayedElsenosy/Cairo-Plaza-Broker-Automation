@@ -21,7 +21,7 @@ export default async function handler(req,res){
    if(!inventory.length)throw Error('No available inventory');
    stage='offer';await sql`UPDATE source_verification SET stage=${stage} WHERE id=1`;
    let detail='selection';
-   const diagnosticClient={floorInventory:async day=>{detail='inventory_recheck';return client.floorInventory(day)},inventory:async day=>{detail='inventory_recheck';return client.inventory(day)},pdf:async c=>{detail='pdf_request';const result=await client.pdf(c);detail='pdf_received';return result}};
+   const diagnosticClient={message:(...args)=>{detail='ai_generation';return client.message(...args)},floorInventory:async day=>{detail='inventory_recheck';return client.floorInventory(day)},inventory:async day=>{detail='inventory_recheck';return client.inventory(day)},pdf:async c=>{detail='pdf_request';const result=await client.pdf(c);detail='pdf_received';return result}};
    const result=await prepareDaily(diagnosticClient,{date,history:[]}).catch(error=>{
     const message=String(error?.message||'');
     const status=/^Offer service rejected request: (\d{3})$/.exec(message)?.[1];

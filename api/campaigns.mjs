@@ -48,8 +48,9 @@ export function createCampaignsHandler({dbFactory=database,authorize=admin,clien
   if(!item)return res.status(409).json({ok:false,status:'draft_changed'});
   return res.status(200).json({ok:true,item,pdf:Buffer.from(c.pdf).toString('base64')});
  }catch(error){
+  console.error(JSON.stringify({event:'campaign_request_failed',action:['generate','save','create','cancel','open'].includes(req.body?.action)?req.body.action:'read',stage:error.stage||'validation',providerStatus:error.providerStatus,providerCode:error.providerCode,reason:error.stage?'offer_service':'campaign_validation'}));
   const labels={'No non-repeated available units':'no_eligible_unit','No verified available units':'no_eligible_unit','AI message facts changed':'campaign_stale'};
-  return res.status(503).json({ok:false,status:labels[error.message]||(req.body?.action==='save'?'save_unavailable':'source_or_generation_unavailable')});
+  return res.status(503).json({ok:false,status:labels[error.message]||(error.providerCode===1102?'source_capacity_exceeded':error.stage==='marketing'?'ai_generation_unavailable':error.stage==='offer'?'pdf_source_unavailable':error.stage?'inventory_source_unavailable':null)||(req.body?.action==='save'?'save_unavailable':'source_or_generation_unavailable')});
  }
 };}
 export default createCampaignsHandler();
