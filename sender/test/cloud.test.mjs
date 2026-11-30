@@ -4,9 +4,10 @@ import {PGlite} from '@electric-sql/pglite';
 import {readFile} from 'node:fs/promises';
 import {runCloud,directDatabaseUrl} from '../src/cloud-runner.mjs';
 import {cairoDate} from '../../src/offer-client.mjs';
+import {createDeliveryReports} from '../../api/delivery-reports.mjs';
 export async function cloudFixture(){
- const pg=new PGlite();
- for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety','014_connection_controls']){
+ const pg=new PGlite();await pg.exec('CREATE ROLE broker_local_sender; CREATE ROLE broker_runtime;');
+ for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety','014_connection_controls','015_delivery_reports']){
   await pg.exec(await readFile(new URL('../../db/'+name+'.sql',import.meta.url),'utf8'));
  }
  function tag(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(tag(tx)));return sql;}
@@ -71,5 +72,37 @@ test('manual link services pending refresh, clears QR and never invokes send',as
  assert.ok((await f.sql`SELECT done_at FROM wa_commands`)[0].done_at);
  assert.equal((await f.sql`SELECT qr_data_url FROM wa_link_state`)[0].qr_data_url,null);
  assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts`)[0].n,0);
+ }finally{await f.pg.close();}
+});
+test('reports enforce login, validate filters, show confirmed vs uncertain sends and retain per-job history',async()=>{
+ const f=await cloudFixture();try{
+  let authorized=false;
+  const handler=createDeliveryReports({dbFactory:()=>f.sql,authorize:async()=>authorized});
+  async function get(url='/api/delivery-reports'){const res={setHeader(){},status(c){this.code=c;return this;},json(b){this.body=b;return this;}};await handler({method:'GET',url},res);return res;}
+  assert.equal((await get()).code,401);authorized=true;
+  assert.equal((await get('/api/delivery-reports?date=2026-02-31')).code,400);
+  assert.equal((await get('/api/delivery-reports?status=oops')).code,400);
+  const [g]=await f.sql`INSERT INTO broker_groups(name) VALUES('synthetic <script>group</script>') RETURNING id`;
+  for(const status of ['sent','uncertain','pending']){
+   const [j]=await f.sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid,status) VALUES(${g.id},${cairoDate()},'test','123456@g.us',${status}) RETURNING id`;
+   if(status!=='pending')await f.sql`INSERT INTO wa_attempts(job_id,campaign_date,status,network_started,finished_at) VALUES(${j.id},${cairoDate()},${status},true,now())`;
+  }
+  await f.sql`INSERT INTO wa_worker_runs(mode,result,error,github_run_id) VALUES('send','failed','whatsapp_connection_timeout','123')`;
+  const all=await get();assert.equal(all.code,200);assert.equal(all.body.total,3);
+  assert.equal(all.body.rows.find(x=>x.status==='sent').history.length,1);
+  assert.ok(all.body.rows.find(x=>x.status==='pending').waiting_reason);
+  assert.equal(all.body.summary.find(x=>x.status==='sent').count,1);
+  assert.match(all.body.runs[0].reason,/واتساب/);
+  assert.equal((await get('/api/delivery-reports?status=sent')).body.total,1);
+  assert.equal((await get('/api/delivery-reports?search=no-match')).body.total,0);
+ }finally{await f.pg.close();}
+});
+test('probe never sends, logs precise connection failure and retains session',async()=>{
+ const f=await cloudFixture();try{
+  await assert.rejects(()=>runCloud({db:f.db,env:{GITHUB_RUN_ID:'123'},mode:'probe',dryRun:false,
+   makeWhatsApp:async()=>({start:async()=>{},stop:async()=>{},isLinked:()=>false,send:()=>{throw Error('never send');}}),
+   wait:async()=>{throw Error('whatsapp_connection_closed_408');}}));
+  const [run]=await f.sql`SELECT * FROM wa_worker_runs ORDER BY id DESC LIMIT 1`;assert.equal(run.result,'failed');assert.equal(run.error,'whatsapp_connection_closed_408');assert.ok(run.finished_at);
+  assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts`)[0].n,0);
  }finally{await f.pg.close();}
 });

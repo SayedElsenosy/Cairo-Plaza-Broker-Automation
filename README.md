@@ -1,5 +1,11 @@
 # Cairo Plaza Broker Automation
 
+## تقارير الإرسال
+
+طبّق `db/015_delivery_reports.sql` قبل النشر. صفحة **تقارير الإرسال** تعرض أعداد اليوم، وفلاتر التاريخ والحالة والجروب، ونص الحملة، ومحاولات كل جروب وسبب الانتظار أو الفشل، وروابط تشغيل GitHub. «تم الإرسال» يعني وجود مرجع قبول من واتساب، ولا يعني قراءة أعضاء الجروب. النتائج غير المؤكدة لا يعاد إرسالها تلقائيًا.
+
+سجل الرسائل القديم يظل ظاهرًا؛ تفاصيل تشغيل العامل وأسباب اتصال واتساب تبدأ من هذا التحديث. لا تُعرض جلسات أو أسرار في التقارير. لا تضيف الصفحة أو تغيّر إرسالًا. لاختبار الاتصال وحده، شغّل connection.yml يدويًا مع `dry_run=false, probe=true`: يستخدم الجلسة الحالية دون توليد QR أو فصلها أو إرسال رسالة.
+
 For external timing of the existing GitHub workflows, see [مشغّل Cloudflare المنفصل](scheduler/README.ar.md). This component has no WhatsApp session or database credentials; it uses a repository-scoped dispatch token only.
 
 Cloud sender: [خطوات GitHub Actions والتكلفة والاختبار بدون إرسال](docs/github-sender.ar.md). New cloud execution defaults to dry-run and refuses private repositories to avoid spending private Actions minutes. No real delivery was tested.

@@ -6,6 +6,10 @@ on:
         description: Inspect only; never connect or send
         type: boolean
         default: true
+      probe:
+        description: Test saved connection only; never send or reset the session
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -20,6 +24,7 @@ jobs:
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
       SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
       DRY_RUN: ${{ inputs.dry_run }}
+      PROBE: ${{ inputs.probe }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -33,6 +38,8 @@ jobs:
         run: |
           if [ "$DRY_RUN" = "true" ]; then
             node sender/src/cloud.mjs --manage --dry-run
+          elif [ "$PROBE" = "true" ]; then
+            node sender/src/cloud.mjs --probe
           else
             node sender/src/cloud.mjs --manage
           fi

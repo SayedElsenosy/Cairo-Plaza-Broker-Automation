@@ -2,6 +2,7 @@ import {dueJob,createScheduler} from './scheduler.mjs';
 import {cairoDate} from '../../src/offer-client.mjs';
 import {connectionGuard} from '../../src/connection-control.mjs';
 import {runConnectionCommand} from './connection-commands.mjs';
+import {workerError} from '../../src/worker-errors.mjs';
 
 export function directDatabaseUrl(value){
  let url;try{url=new URL(value);}catch{throw Error('DATABASE_URL must be a direct PostgreSQL URL');}
@@ -18,15 +19,16 @@ export async function waitLinked(wa,{timeoutMs=90000,signal,guard=async()=>{},sl
   if(signal?.aborted)throw Error('worker_stopped');
   if(wa.isSessionInvalid?.())throw Error('session_invalid');
   await guard();
-  if(Date.now()>=until)throw Error('whatsapp_connection_timeout');
+  if(Date.now()>=until)throw Error(wa.connectionFailure?.()||'whatsapp_connection_timeout');
   await sleep(500);
  }
 }
 // Imports/socket creation are injected: dry-run and no-due paths cannot connect.
 export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,signal,wait=waitLinked}){
  const sql=db.sql;
+ const [run]=await sql`INSERT INTO wa_worker_runs(mode,github_run_id) VALUES(${dryRun?'dry-run':mode},${/^\d+$/.test(env.GITHUB_RUN_ID||'')?env.GITHUB_RUN_ID:null}) RETURNING id`;
  await purgeQr(sql);
- await sql`UPDATE wa_link_state SET cloud_run_at=now(),cloud_mode=${dryRun?'dry-run':mode},cloud_result='running' WHERE id=1`;
+ await sql`UPDATE wa_link_state SET cloud_run_at=now(),cloud_mode=${dryRun?'dry-run':mode},cloud_result='running',cloud_error=NULL WHERE id=1`;
  let wa,heartbeat;
  try{
   let result;
@@ -54,7 +56,7 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
     await sql`UPDATE wa_link_state SET cloud_success_at=now(),cloud_result=${result} WHERE id=1`;
     return result;
    }
-  }else if(mode!=='link'||dryRun)throw Error('invalid_worker_mode');
+  }else if(!['link','probe'].includes(mode)||dryRun)throw Error('invalid_worker_mode');
   await sql`UPDATE wa_link_state SET heartbeat_at=now(),detail='cloud_connecting' WHERE id=1`;
   let heartbeatFailed=false;
   heartbeat=setInterval(()=>Promise.resolve().then(async()=>{
@@ -65,7 +67,8 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
   await wa.start();
   await wait(wa,{timeoutMs:mode==='link'?240000:90000,signal,guard:guardConnection});
   if(signal?.aborted||heartbeatFailed)throw Error('worker_stopped');
-  if(mode==='link'){
+  if(mode==='probe')result='connected_probe';
+  else if(mode==='link'){
    // Manual linking is also the safe way to service a refresh while no send is due.
    const commands=await sql`SELECT id FROM wa_commands WHERE done_at IS NULL AND kind='refresh-groups' ORDER BY id`;
    if(commands.length){
@@ -89,7 +92,7 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
   await sql`UPDATE wa_link_state SET cloud_success_at=now(),cloud_result=${result} WHERE id=1`;
   return result;
  }catch(e){
-  await sql`UPDATE wa_link_state SET cloud_result='failed' WHERE id=1`;
+  await sql`UPDATE wa_link_state SET cloud_result='failed',cloud_error=${workerError(e)} WHERE id=1`;
   throw e;
  }finally{
   clearInterval(heartbeat);
@@ -97,6 +100,7 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
   finally{
    // Also clear QR if flushing the session itself fails during shutdown.
    if(wa)await sql`UPDATE wa_link_state SET qr_data_url=NULL,qr_expires_at=NULL WHERE id=1`;
+   await sql`UPDATE wa_worker_runs SET result=r.cloud_result,error=r.cloud_error,finished_at=now() FROM wa_link_state r WHERE wa_worker_runs.id=${run.id} AND r.id=1`;
   }
  }
 }
