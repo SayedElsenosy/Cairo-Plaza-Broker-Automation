@@ -90,6 +90,7 @@ with sync_playwright() as p:
  page.locator('#sender-search').fill('بروكر');page.locator('#sender-groups summary').click()
  page.get_by_role('button',name='إرسال اختبار فعلي').click()
  assert posts[-1]=={'action':'test','groupId':'1'}
+ assert page.locator('#ui-toasts [data-kind=info]').filter(has_text='تم طلب اختبار').is_visible()
  page.locator('#sender-search').fill('');page.locator('#sender-filter').select_option('paused')
  assert '24 من 25' in page.locator('#sender-count').inner_text()
  page.locator('#sender-filter').select_option('all')
@@ -250,7 +251,7 @@ with sync_playwright() as p:
  assert page.locator('#reports-runs a').get_attribute('href').endswith('/123')
  page.locator('#reports-scope').select_option('all')
  page.get_by_text('السجل والأعداد تشمل كل الجروبات، ومنها الموقوفة. ظهور سجل قديم لا يفعّل الإرسال.',exact=True).wait_for()
- page.locator('#reports-rows > details > summary').click()
+ if page.locator('#reports-rows > details').get_attribute('open') is None:page.locator('#reports-rows > details > summary').click()
  assert 'خارج الإرسال التلقائي' in page.locator('#reports-rows').inner_text()
  assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
  queue_items[0]['post']='المقدم 142,281.25 جنيه والقسط 142,281.25 جنيه'

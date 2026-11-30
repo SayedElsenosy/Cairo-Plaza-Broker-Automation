@@ -1,7 +1,7 @@
 (()=>{
  const $=id=>document.getElementById('sender-'+id),api='/api/sender-dashboard',pageSize=12;
- let data=null,running=false,page=1,settingsDirty=false,savingGroups=false,connectionBusy=false;const drafts=new Map(),opened=new Set();
- const notice=text=>$('notice').textContent=text;
+ let data=null,loading=null,refreshAgain=false,page=1,settingsDirty=false,savingGroups=false,connectionBusy=false,lastDirectoryKey='';const drafts=new Map(),opened=new Set();
+ const notice=(text,options)=>BrokerUI.message($('notice'),text,options);
  const states={sent:'قبل واتساب الرسالة',retry:'إعادة بعد ٣٠ دقيقة',failed:'توقف التحقق بعد ٣ محاولات — راجع السبب',pending:'في الانتظار',preparing:'جاري التحقق',sending:'جاري الإرسال',uncertain:'نتيجة غير مؤكدة — راجع واتساب',expired:'انتهى اليوم'};
  async function post(body){const r=await fetch(api,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store'});const d=await r.json();if(!r.ok||!d.ok)throw Error(d.status||'failed');return d;}
  function element(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el;}
@@ -60,8 +60,11 @@
    if(savingGroups)row.querySelectorAll('input,select,button').forEach(control=>{control.disabled=true;});
   }
  }
- async function load(){
-  if(running)return;running=true;
+ function load(){
+  refreshAgain=true;if(loading)return loading;
+  loading=(async()=>{do{refreshAgain=false;await fetchState();}while(refreshAgain);})().finally(()=>{loading=null;});return loading;
+ }
+ async function fetchState(){
   try{
    const r=await fetch(api,{cache:'no-store'});if(r.status===401){$('panel').hidden=true;$('qr').hidden=true;$('qr').removeAttribute('src');return;}if(!r.ok)throw Error();data=await r.json();const d=data;$('panel').hidden=false;$('copy-state').textContent=d.copy?.detail==='verified_full_message'?'الرسالة كاملة من صياغة الذكاء الاصطناعي — آخر توليد ناجح.':'صياغة الرسالة بالكامل بالذكاء الاصطناعي؛ بانتظار توليد حملة بالنظام الجديد.';
    $('state').textContent=d.linked?'واتساب متصل · النشر التلقائي '+(d.settings.auto_enabled?'مفعل':'متوقف'):d.online?'خدمة الربط تعمل · واتساب غير متصل':'خدمة الربط متوقفة أو لا تستجيب';
@@ -99,19 +102,19 @@
    $('pairing-help').textContent=pairing?'ستظهر الصورة هنا تلقائيًا. يمكنك متابعة الربط بنفس الزر دون بدء طلب جديد.':connection?.description|| (connection?.session_ready&&connection.enabled?'عامل الإرسال يتصل وقت الحاجة ثم يغلق الاتصال، وتظل الجلسة محفوظة. لا تحتاج QR جديدًا.':'اضغط توليد QR جديد، ثم امسحه من الأجهزة المرتبطة في تطبيق واتساب.');
    showQrExpiry();
    $('sync').textContent='الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' · جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' · آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');
-   $('directory').replaceChildren();for(const w of d.directory)$('directory').append(element('p','',w.subject));$('import').disabled=!d.directory.length;
+   const directoryKey=JSON.stringify(d.directory);if(directoryKey!==lastDirectoryKey){lastDirectoryKey=directoryKey;$('directory').replaceChildren();for(const w of d.directory)$('directory').append(element('p','',w.subject));}$('import').disabled=!d.directory.length;
    if(!settingsDirty){$('auto').checked=d.settings.auto_enabled;$('manual').checked=d.settings.manual_enabled;$('min').value=d.settings.gap_min;$('max').value=d.settings.gap_max;$('limit').value=d.settings.daily_limit;}
    if(!savingGroups&&!$('groups').contains(document.activeElement))renderGroups();
-  }catch{notice('تعذر تحديث البيانات. تحقق من الاتصال ثم أعد المحاولة.');}finally{running=false;}
+  }catch{notice('تعذر تحديث البيانات. تحقق من الاتصال ثم أعد المحاولة.',{quiet:true});}
  }
  $('settings-view').addEventListener('input',()=>{settingsDirty=true;$('save').textContent='حفظ التعديلات';});
  async function connectionAction(action){
   if(connectionBusy)return;connectionBusy=true;$('disconnect').disabled=$('generate-qr').disabled=true;
   try{
-   await post({action});settingsDirty=false;$('auto').checked=$('manual').checked=false;
+   await post({action});BrokerUI.notify(action==='qr'?'تم طلب الربط؛ انتظر ظهور QR.':'تم طلب فصل الرقم؛ بانتظار تأكيد العامل.',{kind:'info'});settingsDirty=false;$('auto').checked=$('manual').checked=false;
    $('connection-notice').textContent=action==='qr'?'تم طلب QR جديد وإيقاف الإرسال. انتظر ظهور الرمز هنا.':'تم طلب فصل الرقم وإيقاف الإرسال. بانتظار تأكيد العامل.';
    await load();
-  }catch{$('connection-notice').textContent='تعذر حفظ الطلب. تحقق من الاتصال ثم أعد المحاولة.';}
+  }catch{BrokerUI.message($('connection-notice'),'تعذر حفظ الطلب. تحقق من الاتصال ثم أعد المحاولة.');}
   finally{
    connectionBusy=false;const c=data?.connection,cmd=c?.control,pending=cmd&&!cmd.done_at;
    $('disconnect').disabled=Boolean(c&&!c.enabled&&!c.session_ready&&!pending);
@@ -141,7 +144,7 @@
  };
  $('search').addEventListener('input',()=>{page=1;renderGroups();});$('filter').addEventListener('change',()=>{page=1;renderGroups();});
  $('prev').onclick=()=>{page--;renderGroups();};$('next').onclick=()=>{page++;renderGroups();};
- $('save').onclick=async()=>{const button=$('save');button.disabled=true;try{await post({action:'settings',auto:$('auto').checked,manual:$('manual').checked,min:Number($('min').value),max:Number($('max').value),limit:Number($('limit').value)});settingsDirty=false;button.textContent='حفظ إعدادات الإرسال';notice('تم حفظ إعدادات الإرسال');await load();}catch{notice('تعذر حفظ الإعدادات؛ راجع الفاصل والحد اليومي.');}finally{button.disabled=false;}};
+ $('save').onclick=async()=>{const bad=['min','max','limit'].map(id=>$(id)).find(input=>!input.value||!input.checkValidity());if(bad){BrokerUI.invalid(bad,'راجع القيمة المحددة؛ يجب أن تكون رقمًا صحيحًا داخل الحدود المسموحة.');return;}if(Number($('max').value)<Number($('min').value)){BrokerUI.invalid($('max'),'أكبر فاصل لازم يكون مساويًا لأقل فاصل أو أكبر منه.');return;}const button=$('save');button.disabled=true;try{await post({action:'settings',auto:$('auto').checked,manual:$('manual').checked,min:Number($('min').value),max:Number($('max').value),limit:Number($('limit').value)});settingsDirty=false;button.textContent='حفظ إعدادات الإرسال';notice('تم حفظ إعدادات الإرسال');await load();}catch{notice('تعذر حفظ الإعدادات؛ راجع الفاصل والحد اليومي.');}finally{button.disabled=false;}};
  $('refresh').onclick=async()=>{try{await post({action:'refresh'});notice('تم طلب مزامنة أسماء الجروبات.');await load();}catch{notice('تعذر طلب المزامنة');}};
  $('import').onclick=async()=>{const button=$('import');button.disabled=true;try{const result=await post({action:'import-groups'});notice('تم استيراد '+result.imported+' جروب. الجروبات الجديدة موقوفة بدون تصريح إرسال.');await load();}catch{notice('تعذر استيراد الجروبات');}finally{button.disabled=false;}};
  function showQrExpiry(){
@@ -149,7 +152,6 @@
   if(expires&&expires<=Date.now()){$('qr').hidden=true;$('qr').removeAttribute('src');$('pairing-placeholder').hidden=false;}
   $('qr-expiry').textContent=!$('qr').hidden&&expires?'رمز صالح لمدة '+Math.max(0,Math.ceil((expires-Date.now())/1000))+' ثانية · يتجدد تلقائيًا':'';
  }
- setInterval(showQrExpiry,1000);
- async function poll(){await load();setTimeout(poll,data?.connection?.control&&!data.connection.control.done_at?2000:10000);}
- poll();
+ setInterval(()=>{if(BrokerUI.active(['whatsapp']))showQrExpiry();},1000);
+ BrokerUI.poll(load,{views:['overview','groups','whatsapp'],interval:()=>BrokerUI.active(['whatsapp'])&&data?.connection?.control&&!data.connection.control.done_at?2000:30000});
 })();
