@@ -14,15 +14,20 @@ import {syncDirectory} from '../src/group-directory.mjs';
 export function sqlFor(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(sqlFor(tx)));return sql;}
 async function fixture(){
  const db=new PGlite();
- for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql','012_cloud_sender.sql','013_sender_safety.sql','014_connection_controls.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
+ for(const name of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql','012_cloud_sender.sql','013_sender_safety.sql','014_connection_controls.sql','016_campaign_dispatch_identity.sql'])await db.exec(await readFile(new URL('../../db/'+name,import.meta.url),'utf8'));
  const sql=sqlFor(db);await sql`UPDATE wa_link_state SET session_ready=true`;await sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('test','123456@g.us',now(),true)`;
  await sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(1,'00:00',false)`;
  await sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('123456@g.us','test')`;
  let sends=0,prepares=0,restores=0;
  const wa={isLinked:()=>true,assertGroup:async()=>{},refreshGroups:async()=>{},send:async()=>{sends++;return {key:{id:'receipt'}};}};
- const pipeline={clientFactory:()=>({}),prepare:async()=>{prepares++;return {}},restore:async()=>{restores++;return {post:'post',pdf:Buffer.from('%PDF-1.4'),date:cairoDate()}}};
+ const pipeline={clientFactory:()=>({}),prepare:async()=>{prepares++;return {}},restore:async(_,saved)=>{restores++;return {...saved,pdf:Buffer.from('%PDF-1.4')}}};
  const scheduler=createScheduler({sql,wa,env:{},...pipeline});
  return {db,sql,wa,scheduler,pipeline,counts:()=>({sends,prepares,restores})};
+}
+async function bindSavedCampaign(sql,date){
+ const [q]=await sql`INSERT INTO campaign_queue(name,start_date,status,unit_code,floor,payment_plan_id,snapshot,snapshot_hash,summary_hash,message_draft,post,generated_on,activated_date)
+ SELECT 'reviewed',campaign_date,'activated',unit_code,floor,payment_plan_id,'{}'::jsonb,snapshot_hash,summary_hash,'{}'::jsonb,post,campaign_date,campaign_date FROM campaigns WHERE campaign_date=${date}::date RETURNING id`;
+ await sql`UPDATE campaigns SET queue_id=${q.id},queue_version=0 WHERE campaign_date=${date}::date`;
 }
 test('Cairo boundaries, explicit switches, group permission, pause and matching jid',()=>{
  assert.equal(cairoTime(new Date('2026-11-28T22:00:00Z')),'00:00');
@@ -69,13 +74,27 @@ test('migration twice, defaults disabled, tests obey switch, durable cap and pac
 });
 test('auto catches up same day, uses restore before each send, stale offers never sent, retry after 30 min',async()=>{
  const f=await fixture();try{
- const date=cairoDate();await f.sql`UPDATE campaign_settings SET daily_time='00:00'`;await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;
+ const date=cairoDate();await f.sql`UPDATE campaign_settings SET daily_time='00:00'`;await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;await bindSavedCampaign(f.sql,date);
  await f.sql`UPDATE wa_sender_settings SET auto_enabled=true WHERE id=1`;
  f.wa.assertGroup=async()=>{throw Error('stale')};await f.scheduler.tick();assert.equal(f.counts().sends,0);
  const [j]=await f.sql`SELECT status,retry_at FROM wa_jobs`;assert.equal(j.status,'retry');assert.ok(new Date(j.retry_at)-Date.now()>29*60000);
  f.wa.assertGroup=async()=>{};await f.scheduler.tick();assert.equal(f.counts().sends,0);
  await f.sql`UPDATE wa_jobs SET retry_at=now()-interval '1 minute'`;await f.scheduler.tick();assert.equal(f.counts().sends,1);assert.equal(f.counts().restores,1);
  await f.scheduler.tick();assert.equal(f.counts().sends,1);assert.equal((await f.sql`SELECT count(*)::int AS n FROM wa_jobs WHERE kind='auto'`)[0].n,1);
+ }finally{await f.db.close();}
+});
+test('changing reviewed campaign during PDF preparation blocks delivery and never substitutes content',async()=>{
+ const f=await fixture();try{
+  const date=cairoDate();await f.sql`UPDATE campaign_settings SET daily_time='00:00'`;
+  await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;
+  await bindSavedCampaign(f.sql,date);await f.sql`UPDATE wa_sender_settings SET auto_enabled=true`;
+  const scheduler=createScheduler({sql:f.sql,wa:f.wa,env:{},...f.pipeline,restore:async(_,saved)=>{
+   await f.sql`UPDATE campaign_queue SET version=version+1`;
+   return {...saved,pdf:Buffer.from('%PDF-1.4')};
+  }});
+  await scheduler.tick();assert.equal(f.counts().sends,0);
+  assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts WHERE network_started`)[0].n,0);
+  assert.equal((await f.sql`SELECT error FROM wa_jobs`)[0].error,'campaign_identity_changed');
  }finally{await f.db.close();}
 });
 test('disable while PDF is preparing prevents network send; crash after network start is not retried',async()=>{
@@ -132,7 +151,7 @@ test('directory import maps every group, handles duplicate names, repeats safely
 test('one campaign start gates every group, ignores legacy times and rechecks time before network send',async()=>{
  const f=await fixture();try{
  const at=new Date('2026-11-28T10:00:00Z'),date=cairoDate(at);
- await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;
+ await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},'A','first',${'a'.repeat(64)},${'b'.repeat(64)},'plan','post')`;await bindSavedCampaign(f.sql,date);
  await f.sql`UPDATE wa_sender_settings SET auto_enabled=true`;
  await f.sql`UPDATE campaign_settings SET daily_time='12:01'`;
  await f.sql`UPDATE broker_group_schedule_drafts SET daily_time='00:00'`;

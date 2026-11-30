@@ -1,5 +1,6 @@
 import {dueJob,createScheduler} from './scheduler.mjs';
-import {cairoDate} from '../../src/offer-client.mjs';
+import {cairoDate,createOfferClient} from '../../src/offer-client.mjs';
+import {activateNextScheduled} from '../../src/campaign-queue.mjs';
 import {connectionGuard} from '../../src/connection-control.mjs';
 import {runConnectionCommand} from './connection-commands.mjs';
 import {workerError} from '../../src/worker-errors.mjs';
@@ -44,6 +45,11 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
   if(mode==='send'){
    if(!dryRun){
     await createScheduler({sql,wa:{},env,prepareEnabled:false}).initialize();
+    if(env.SENDER_SEND_ENABLED==='true'){
+     // Construct the offer client only if a saved campaign actually needs activation.
+     const [q]=await sql`SELECT 1 FROM campaign_queue q CROSS JOIN wa_sender_settings w WHERE w.id=1 AND w.auto_enabled AND q.status='scheduled' AND q.start_date<=${cairoDate()}::date LIMIT 1`;
+     if(q)await activateNextScheduled({sql,client:createOfferClient({baseUrl:env.OFFER_API_BASE_URL,token:env.OFFER_API_TOKEN})});
+    }
     await sql`UPDATE wa_jobs SET status='expired',updated_at=now() WHERE campaign_date<${cairoDate()}::date AND status IN ('pending','retry','preparing')`;
    }
    const job=await dueJob(sql);

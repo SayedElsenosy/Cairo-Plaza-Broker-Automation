@@ -30,6 +30,8 @@
     const box=node('details','', 'report-row'),head=node('summary','');
     head.append(node('strong',row.group_name),node('span',labels[row.status]||row.status,'status-badge'+(row.status==='sent'?' active':'')));
     const body=node('div','', 'report-body');
+    if(row.campaign_mismatch)body.append(node('p','تنبيه: المحتوى الذي أُرسل مختلف عن الحملة المحفوظة لهذا اليوم. النص أدناه هو المحتوى المسجل وقت الإرسال.','report-reason'));
+    if(row.campaign_name)body.append(node('p','الحملة: '+row.campaign_name));
     const reason=errors[row.error]||row.error||row.waiting_reason||'';
     body.append(node('p',(row.kind==='test'?'اختبار ربط':'حملة')+' · الوحدة: '+(row.unit_code||'—')+' · محاولات الشبكة: '+row.attempts+' · مرات فشل التحقق: '+row.preflight_failures),node('p','وقت الإرسال: '+fmt(row.sent_at)+' · آخر تحديث: '+fmt(row.updated_at)));
     if(reason)body.append(node('p',reason,'report-reason'));

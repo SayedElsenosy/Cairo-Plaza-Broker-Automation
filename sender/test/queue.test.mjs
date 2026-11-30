@@ -1,8 +1,10 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {PGlite} from '@electric-sql/pglite';import {readFile} from 'node:fs/promises';
 import {createCampaignsHandler} from '../../api/campaigns.mjs';import {activateNextScheduled,validQueueMeta} from '../../src/campaign-queue.mjs';import {createDailyCampaign} from '../../src/campaign.mjs';import {fixture,demoUnits} from '../../src/fixture.mjs';
+import {readDispatchCampaign} from '../../src/dispatch-campaign.mjs';
+import {dueJob} from '../src/scheduler.mjs';
 const date='2026-11-28',at=new Date(date+'T12:00:00Z');
 function sqlFor(db){const sql=(p,...v)=>db.query(p.reduce((s,x,i)=>s+(i?'$'+i:'')+x,''),v).then(r=>r.rows);sql.transaction=fn=>db.transaction(tx=>fn(sqlFor(tx)));return sql;}
-async function setup(){const db=new PGlite();for(const file of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql'])await db.exec(await readFile(new URL('../../db/'+file,import.meta.url),'utf8'));const sql=sqlFor(db);await sql`UPDATE campaign_settings SET daily_time='00:00'`;return {db,sql};}
+async function setup(){const db=new PGlite();for(const file of ['001_initial.sql','004_payment_plan.sql','006_campaign_identity.sql','007_group_schedule_drafts.sql','008_local_sender.sql','009_copy_engine.sql','010_cloudflare_copy_engine.sql','011_campaign_queue.sql','016_campaign_dispatch_identity.sql'])await db.exec(await readFile(new URL('../../db/'+file,import.meta.url),'utf8'));const sql=sqlFor(db);await sql`UPDATE campaign_settings SET daily_time='00:00'`;return {db,sql};}
 const preview=()=>({...createDailyCampaign(fixture,date,demoUnits),messageDraft:{template:'reviewed AI post',factsHash:'verified'},pdf:Buffer.from('%PDF-1.7')});
 function response(){return {statusCode:200,setHeader(){},status(n){this.statusCode=n;return this;},json(data){this.data=data;return this;}};}
 function api(f,prepare){const h=createCampaignsHandler({dbFactory:()=>f.sql,authorize:async()=>true,identity:()=> 'test-identity',clientFactory:()=>({}),prepare,today:()=>date});return async(action,data={},origin='https://cairo-plaza-broker-automation.vercel.app')=>{const res=response();await h({method:'POST',headers:{origin},body:{action,...data}},res);return res;};}
@@ -43,5 +45,30 @@ test('master switch, reviewed terms changes, provider retry and disabled-during-
  assert.equal((await run(async()=>{throw Error('must wait')})).status,'retry_wait');await f.sql`UPDATE campaign_queue SET next_attempt_at='2020-01-01'`;
  assert.equal((await run(async()=>{throw Error('AI message facts changed')})).status,'needs_review');assert.equal((await f.sql`SELECT count(*)::int n FROM campaigns`)[0].n,0);
  await seed(f,{name:'next'});assert.equal((await run(async()=>{await f.sql`UPDATE wa_sender_settings SET auto_enabled=false`;return preview();})).status,'deferred');assert.equal((await f.sql`SELECT count(*)::int n FROM campaigns`)[0].n,0);
+ }finally{await f.db.close();}
+});
+test('legacy random daily row can never dispatch; exact-date saved campaign wins and historical content stays frozen',async()=>{
+ const f=await setup();try{
+  await f.sql`UPDATE wa_sender_settings SET auto_enabled=true`;
+  const old=preview(),current={...preview(),post:'reviewed exact-date campaign'};
+  await seed(f,{name:'overdue',start:'2026-11-27',c:{...preview(),post:'overdue campaign'}});
+  const chosen=await seed(f,{name:'today',c:current});
+  await f.sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,summary_hash,payment_plan_id,post) VALUES(${date},${old.code},${old.floor},${old.snapshotHash},${old.summaryHash},${old.snapshot.plan.id},'legacy random post')`;
+  assert.equal(await readDispatchCampaign(date,f.sql),null);
+  assert.equal((await activateNextScheduled({sql:f.sql,client:{},date,now:()=>at,prepare:async()=>{throw Error('must not replace silently');}})).status,'campaign_identity_conflict');
+  await f.sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('test','123456@g.us',now(),true)`;
+  await f.sql`INSERT INTO whatsapp_group_directory(jid,subject) VALUES('123456@g.us','test')`;
+  await f.sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(1,'00:00',false)`;
+  await f.sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid,status) VALUES(1,${date},'auto','123456@g.us','sent')`;
+  await f.db.exec(await readFile(new URL('../../db/014_connection_controls.sql',import.meta.url),'utf8'));
+  await f.db.exec(await readFile(new URL('../../db/016_campaign_dispatch_identity.sql',import.meta.url),'utf8'));
+  await f.sql`UPDATE wa_link_state SET session_ready=true`;
+  assert.equal(await dueJob(f.sql,at),undefined);
+  await f.sql`UPDATE campaigns SET status='stale' WHERE campaign_date=${date}`;
+  await f.sql`UPDATE wa_sender_settings SET auto_enabled=false`;
+  assert.equal((await activateNextScheduled({sql:f.sql,client:{},date,now:()=>at,allowPaused:true,prepare:async()=>current})).status,'activated');
+  const active=await readDispatchCampaign(date,f.sql);assert.equal(active.queueId,chosen.id);assert.equal(active.post,current.post);
+  assert.equal((await f.sql`SELECT campaign_post FROM wa_jobs WHERE status='sent'`)[0].campaign_post,'legacy random post');
+  assert.equal((await f.sql`SELECT auto_enabled FROM wa_sender_settings`)[0].auto_enabled,false);
  }finally{await f.db.close();}
 });

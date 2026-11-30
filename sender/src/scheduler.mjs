@@ -1,7 +1,7 @@
 import {activateNextScheduled} from '../../src/campaign-queue.mjs';
 import {randomBytes} from 'node:crypto';
 import {cairoDate,createOfferClient,prepareDaily,restoreCampaign} from '../../src/offer-client.mjs';
-import {readCampaign} from '../../src/db.mjs';
+import {readDispatchCampaign,sameDispatch} from '../../src/dispatch-campaign.mjs';
 import {allowed,cairoTime,gapMs} from './policy.mjs';
 
 export async function dueJob(sql,at=new Date()){
@@ -13,7 +13,7 @@ export async function dueJob(sql,at=new Date()){
  CROSS JOIN wa_sender_settings w CROSS JOIN campaign_settings c
  WHERE w.id=1 AND c.id=1 AND w.auto_enabled AND g.enabled AND g.permission_verified_at IS NOT NULL
  AND NOT s.paused AND c.daily_time<=${clock}::time
- AND EXISTS(SELECT 1 FROM campaigns WHERE campaign_date=${date}::date AND status IN ('prepared','approved'))
+ AND EXISTS(SELECT 1 FROM campaigns c JOIN campaign_queue q ON q.id=c.queue_id WHERE c.campaign_date=${date}::date AND c.status IN ('prepared','approved') AND q.status='activated' AND q.activated_date=c.campaign_date AND q.version=c.queue_version AND q.post=c.post AND q.unit_code=c.unit_code AND q.floor=c.floor AND q.payment_plan_id=c.payment_plan_id AND q.snapshot_hash=c.snapshot_hash AND q.summary_hash=c.summary_hash)
  ON CONFLICT(group_id,campaign_date) WHERE kind='auto' DO NOTHING`;
  const [job]=await sql`SELECT j.*,j.campaign_date::text FROM wa_jobs j
  JOIN broker_groups g ON g.id=j.group_id
@@ -25,7 +25,7 @@ export async function dueJob(sql,at=new Date()){
  AND g.enabled AND g.provider_group_id=j.jid AND g.permission_verified_at IS NOT NULL
  AND (SELECT count(*) FROM wa_attempts WHERE campaign_date=${date}::date AND network_started)<w.daily_limit
  AND ((j.kind='test' AND w.manual_enabled) OR (j.kind='auto' AND w.auto_enabled AND s.paused=false
- AND c.daily_time<=${clock}::time AND EXISTS(SELECT 1 FROM campaigns WHERE campaign_date=${date}::date AND status IN ('prepared','approved'))))
+ AND c.daily_time<=${clock}::time AND EXISTS(SELECT 1 FROM campaigns c JOIN campaign_queue q ON q.id=c.queue_id WHERE c.campaign_date=${date}::date AND c.status IN ('prepared','approved') AND q.status='activated' AND q.activated_date=c.campaign_date AND q.version=c.queue_version AND q.post=c.post AND q.unit_code=c.unit_code AND q.floor=c.floor AND q.payment_plan_id=c.payment_plan_id AND q.snapshot_hash=c.snapshot_hash AND q.summary_hash=c.summary_hash)))
  ORDER BY j.retry_at,j.id LIMIT 1`;
  return job;
 }
@@ -67,26 +67,32 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
    if(commands.length){try{await wa.refreshGroups();await sql`UPDATE wa_commands SET done_at=now(),result='ok' WHERE id=${commands[0].id}`;}catch{await sql`UPDATE wa_commands SET done_at=now(),result='failed' WHERE id=${commands[0].id}`;}}
    if(!job)return;
    await sql`UPDATE wa_jobs SET status='preparing',updated_at=now() WHERE id=${job.id}`;
+   let reviewed;
    return await deliver({job,
     preflight:async()=>{
      await wa.assertGroup(job.jid);
      if(job.kind==='test')return null;
-     const saved=await readCampaign(date,sql);if(!saved)throw Error('No campaign');
-     return restore(client(),saved,date);
+     reviewed=await readDispatchCampaign(date,sql);if(!reviewed)throw Error('Saved campaign identity mismatch');
+     const content=await restore(client(),reviewed,date);
+     if(content.post!==reviewed.post||content.code!==reviewed.code||content.floor!==reviewed.floor||content.snapshotHash!==reviewed.snapshotHash||content.summaryHash!==reviewed.summaryHash)throw Error('Saved campaign identity mismatch');
+     return content;
     },
     reserve:()=>sql.transaction(async db=>{
      const [s]=await db`SELECT w.*,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1 FOR UPDATE OF w`;
      const [g]=await db`SELECT g.*,s.paused FROM broker_groups g LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id WHERE g.id=${job.group_id}`;
      const [runtime]=await db`SELECT next_send_at,connection_enabled FROM wa_link_state WHERE id=1`;
      const [count]=await db`SELECT count(*)::int AS n FROM wa_attempts WHERE campaign_date=${date}::date AND network_started`;
+     if(job.kind==='auto'&&!sameDispatch(reviewed,await readDispatchCampaign(date,db))){await db`UPDATE wa_jobs SET status='pending',error='campaign_identity_changed',updated_at=now() WHERE id=${job.id}`;return null;}
      if(!g||!runtime.connection_enabled||!allowed(s,g,job,now())||!wa.isLinked()||new Date(runtime.next_send_at)>now()||count.n>=s.daily_limit||(job.kind==='auto'&&s.daily_time.slice(0,5)>cairoTime(now()))){await db`UPDATE wa_jobs SET status='pending',updated_at=now() WHERE id=${job.id}`;return null;}
      const messageId=randomBytes(16).toString('hex').toUpperCase(),gap=gapMs(s,random);
      const [attempt]=await db`INSERT INTO wa_attempts(job_id,campaign_date,status,network_started,message_id) VALUES(${job.id},${date}::date,'sending',true,${messageId}) RETURNING id`;
      await db`UPDATE wa_jobs SET status='sending',message_id=${messageId},attempts=attempts+1,error=NULL,updated_at=now() WHERE id=${job.id}`;
+     if(job.kind==='auto')await db`UPDATE wa_jobs SET campaign_queue_id=${reviewed.queueId}::bigint,campaign_version=${reviewed.queueVersion},
+      campaign_post=${reviewed.post},campaign_unit_code=${reviewed.code},campaign_snapshot_hash=${reviewed.snapshotHash},campaign_summary_hash=${reviewed.summaryHash} WHERE id=${job.id}`;
      await db`UPDATE wa_link_state SET next_send_at=${new Date(now().getTime()+gap)} WHERE id=1`;
      return {...attempt,gap,messageId};
     }),
-    send:async(content,a)=>{await guard();return wa.send(job,content,a.messageId,async id=>{await sql`UPDATE wa_jobs SET message_id=${id||null},updated_at=now() WHERE id=${job.id}`;});},
+    send:async(content,a)=>{await guard();if(job.kind==='auto'&&!sameDispatch(reviewed,await readDispatchCampaign(date,sql)))throw Error('Saved campaign identity mismatch');return wa.send(job,content,a.messageId,async id=>{await sql`UPDATE wa_jobs SET message_id=${id||null},updated_at=now() WHERE id=${job.id}`;});},
     finish:(messageId,a)=>sql.transaction(async db=>{await db`UPDATE wa_jobs SET status='sent',message_id=${messageId},error=NULL,updated_at=now() WHERE id=${job.id}`;await db`UPDATE wa_attempts SET status='sent',message_id=${messageId},finished_at=now() WHERE id=${a.id}`;await db`UPDATE wa_link_state SET next_send_at=${new Date(now().getTime()+a.gap)} WHERE id=1`;}),
     retry:e=>sql.transaction(async db=>{
      const reason=preflightReason(e);
@@ -110,6 +116,7 @@ export function preflightReason(e){
   group_not_writable:'الحساب غير قادر على النشر في الجروب',
   group_required:'المستلم ليس جروبًا',
   'No campaign':'لا توجد حملة مجهزة',
+  'Saved campaign identity mismatch':'هوية الحملة لا تطابق الحملة المحفوظة؛ تم منع الإرسال',
   'Saved campaign changed':'تغيرت الوحدة أو الأسعار؛ تحتاج الحملة مراجعة',
   'Campaign cannot be reused':'الحملة غير صالحة لإعادة الاستخدام',
   'Configure secure offer service':'إعدادات خدمة الأوفرات غير مكتملة'

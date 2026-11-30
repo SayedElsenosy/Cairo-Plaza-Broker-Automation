@@ -2,6 +2,7 @@ import {admin,privateHeaders} from '../src/admin.mjs';
 import {database} from '../src/db.mjs';
 import {cairoDate} from '../src/offer-client.mjs';
 import {workerErrorLabel} from '../src/worker-errors.mjs';
+import {readDispatchCampaign} from '../src/dispatch-campaign.mjs';
 const statuses=new Set(['all','sent','failed','uncertain','retry','pending','expired','sending','preparing']);
 export function createDeliveryReports({dbFactory=database,authorize=admin,now=()=>new Date()}={}){
  return async(req,res)=>{
@@ -17,8 +18,10 @@ export function createDeliveryReports({dbFactory=database,authorize=admin,now=()
     EXISTS(SELECT 1 FROM campaigns WHERE campaign_date=${today}::date AND status IN ('prepared','approved')) AS campaign_ready
     FROM wa_link_state r CROSS JOIN wa_sender_settings w CROSS JOIN campaign_settings c WHERE r.id=1 AND w.id=1 AND c.id=1`;
    const [total]=await sql`SELECT count(*)::int AS count FROM wa_jobs j JOIN broker_groups g ON g.id=j.group_id WHERE j.campaign_date=${date}::date AND (${status}='all' OR j.status=${status}) AND position(lower(${search}) in lower(g.name))>0`;
-   const rows=await sql`SELECT j.id::text,g.name AS group_name,j.kind,j.status,j.error,j.attempts,j.preflight_failures,j.retry_at,j.updated_at,j.message_id,c.unit_code,
-    CASE WHEN j.kind='test' THEN '✅ اختبار ربط كايرو بلازا — تم بناءً على طلب مسؤول النظام.' ELSE c.post END AS message,
+   const rows=await sql`SELECT j.id::text,g.name AS group_name,j.kind,j.status,j.error,j.attempts,j.preflight_failures,j.retry_at,j.updated_at,j.message_id,COALESCE(j.campaign_unit_code,c.unit_code) AS unit_code,
+    CASE WHEN j.kind='test' THEN '✅ اختبار ربط كايرو بلازا — تم بناءً على طلب مسؤول النظام.' ELSE COALESCE(j.campaign_post,c.post) END AS message,
+    CASE WHEN j.kind='auto' AND j.campaign_post IS NOT NULL AND j.campaign_queue_id IS NULL THEN 'حملة يومية قديمة غير مرتبطة بحملة محفوظة' ELSE COALESCE(sentq.name,currentq.name) END AS campaign_name,
+    j.kind='auto' AND j.campaign_post IS NOT NULL AND (j.campaign_queue_id IS NULL OR j.campaign_queue_id IS DISTINCT FROM c.queue_id OR j.campaign_snapshot_hash IS DISTINCT FROM c.snapshot_hash OR j.campaign_post IS DISTINCT FROM c.post) AS campaign_mismatch,
     (SELECT max(finished_at) FROM wa_attempts WHERE job_id=j.id AND status='sent') AS sent_at,
     COALESCE((SELECT json_agg(a ORDER BY a.id) FROM (SELECT id::text,status,network_started,created_at,finished_at FROM wa_attempts WHERE job_id=j.id ORDER BY id DESC LIMIT 20) a),'[]'::json) AS history,
     CASE WHEN j.status NOT IN ('pending','retry') THEN NULL
@@ -35,16 +38,18 @@ export function createDeliveryReports({dbFactory=database,authorize=admin,now=()
      WHEN j.retry_at>now() THEN 'بانتظار موعد إعادة المحاولة'
      WHEN r.next_send_at>now() THEN 'بانتظار الفاصل بين الرسائل'
      WHEN j.kind='auto' AND NOT EXISTS(SELECT 1 FROM campaigns WHERE campaign_date=${date}::date AND status IN ('prepared','approved')) THEN 'لا توجد حملة مجهزة لهذا اليوم'
+     WHEN j.kind='auto' AND (c.queue_id IS NULL OR currentq.status<>'activated' OR currentq.version IS DISTINCT FROM c.queue_version) THEN 'الحملة اليومية لا تطابق حملة محفوظة؛ تم منع الإرسال'
      WHEN j.kind='auto' AND cset.daily_time>(now() AT TIME ZONE 'Africa/Cairo')::time THEN 'بانتظار موعد البداية اليومي'
      ELSE 'في الطابور؛ بانتظار تشغيل العامل والاتصال بواتساب' END AS waiting_reason
     FROM wa_jobs j JOIN broker_groups g ON g.id=j.group_id
-    LEFT JOIN campaigns c ON c.campaign_date=j.campaign_date LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id LEFT JOIN whatsapp_group_directory d ON d.jid=j.jid
+    LEFT JOIN campaigns c ON c.campaign_date=j.campaign_date LEFT JOIN campaign_queue currentq ON currentq.id=c.queue_id LEFT JOIN campaign_queue sentq ON sentq.id=j.campaign_queue_id LEFT JOIN broker_group_schedule_drafts s ON s.group_id=g.id LEFT JOIN whatsapp_group_directory d ON d.jid=j.jid
     CROSS JOIN wa_link_state r CROSS JOIN wa_sender_settings w CROSS JOIN campaign_settings cset
     WHERE r.id=1 AND w.id=1 AND cset.id=1 AND j.campaign_date=${date}::date AND (${status}='all' OR j.status=${status}) AND position(lower(${search}) in lower(g.name))>0
     ORDER BY j.updated_at DESC,j.id DESC LIMIT 20 OFFSET ${(page-1)*20}`;
    const runs=await sql`SELECT id::text,mode,result,error,github_run_id,started_at,finished_at FROM wa_worker_runs WHERE (started_at AT TIME ZONE 'Africa/Cairo')::date=${date}::date ORDER BY id DESC LIMIT 15`;
    for(const run of runs){run.reason=workerErrorLabel(run.error);run.url=/^\d+$/.test(run.github_run_id||'')?'https://github.com/SayedElsenosy/Cairo-Plaza-Broker-Automation/actions/runs/'+run.github_run_id:null;}
    runtime.error_label=workerErrorLabel(runtime.cloud_error);
+   runtime.campaign_ready=Boolean(await readDispatchCampaign(today,sql));
    return res.status(200).json({ok:true,today,date,summary,runtime,rows,runs,total:total.count,page,pages:Math.max(1,Math.ceil(total.count/20))});
   }catch{return res.status(503).json({ok:false,status:'reports_unavailable'});}
  };
