@@ -24,7 +24,7 @@
    if(!rt.campaign_ready)messages.push('لا توجد حملة مجهزة لليوم الحالي.');
    if(rt.cloud_run_at&&Date.now()-new Date(rt.cloud_run_at)>20*60000&&rt.auto_enabled)messages.push('لم يبدأ تشغيل للعامل منذ أكثر من ٢٠ دقيقة.');
    $('diagnosis').textContent=messages.join(' ')||'الإعدادات جاهزة؛ راجع حالة كل جروب وتشغيلات العامل أدناه.';
-   $('runtime').textContent='آخر اتصال ناجح: '+fmt(rt.last_connected_at)+' · آخر تشغيل: '+fmt(rt.cloud_run_at)+' · موعد البداية: '+rt.daily_time.slice(0,5)+' بتوقيت القاهرة · الفاصل: '+rt.gap_min+'–'+rt.gap_max+' دقيقة · الحد اليومي: '+rt.daily_limit;
+   $('runtime').textContent='آخر اتصال ناجح: '+fmt(rt.last_connected_at)+' · آخر تشغيل: '+fmt(rt.cloud_run_at)+' · أقرب سماح بالإرسال: '+fmt(rt.next_send_at)+' · موعد البداية: '+rt.daily_time.slice(0,5)+' بتوقيت القاهرة · الفاصل: '+rt.gap_min+'–'+rt.gap_max+' دقيقة · الحد اليومي: '+rt.daily_limit;
    $('rows').replaceChildren();
    for(const row of d.rows){
     const box=node('details','', 'report-row'),head=node('summary','');
