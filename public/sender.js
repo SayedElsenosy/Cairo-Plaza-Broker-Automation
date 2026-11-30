@@ -75,15 +75,22 @@
     if(!connection.enabled)$('state').textContent=pending?'الإرسال متوقف · طلب '+(command.kind==='link'?'ربط جديد':'فصل الرقم')+' قيد التنفيذ':'الرقم مفصول عن المشروع · الإرسال متوقف';
     else if(connection.session_ready&&!d.online)$('state').textContent='جلسة الرقم محفوظة · '+$('state').textContent;
     else if(!connection.session_ready)$('state').textContent=pending?'الإرسال متوقف · جارٍ ربط الرقم':'جلسة الرقم تحتاج ربطًا · اضغط توليد QR جديد';
-    if(pending)$('connection-notice').textContent=command.result==='failed'?'تعذر التنفيذ؛ ستتم إعادة المحاولة في الدورة التالية. يمكنك طلب الربط أو الفصل مجددًا.':command.result==='waiting_scan'?'جاري توليد وتحديث QR؛ امسحه من تطبيق واتساب خلال المهلة.':'الطلب محفوظ؛ بانتظار العامل السحابي. الإرسال مقفول.';
+    if(pending)$('connection-notice').textContent=command.result==='failed'?'تعذر الاتصال؛ اضغط متابعة الربط لإعادة المحاولة.':command.result==='waiting_scan'?'امسح QR من واتساب ← الأجهزة المرتبطة ← ربط جهاز.':command.result==='starting'?'بدأ طلب التشغيل الآن؛ انتظر تجهيز الاتصال وظهور QR.':command.result==='processing'?'جارٍ تجهيز اتصال واتساب…':'الطلب محفوظ؛ اضغط متابعة الربط لبدء التشغيل الآن. الإرسال مقفول.';
     else if(command?.result==='failed')$('connection-notice').textContent='توقف الطلب بعد ٣ محاولات. اضغط الزر لإعادة الطلب؛ الإرسال لا يزال متوقفًا.';
     else if(command?.result==='linked')$('connection-notice').textContent='تم ربط الرقم. فعّل الإرسال من إعدادات الإرسال عندما تكون جاهزًا.';
     else if(command?.result==='disconnected')$('connection-notice').textContent='تم فصل الرقم. اضغط توليد QR جديد لإعادة الربط.';
     $('disconnect').disabled=connectionBusy||!connection.enabled&&!connection.session_ready&&!pending;
-    $('generate-qr').disabled=connectionBusy||Boolean(pending&&command.kind==='link'&&command.result!=='failed');
+    $('generate-qr').disabled=connectionBusy;
+    $('generate-qr').textContent=pending&&command.kind==='link'?'متابعة الربط وإظهار QR':'توليد QR جديد';
     $('auto').disabled=$('manual').disabled=!connection.enabled||!connection.session_ready||Boolean(pending);
    }
    if(d.qr&&/^data:image\/png;base64,/.test(d.qr)){$('qr').src=d.qr;$('qr').hidden=false;}else{$('qr').hidden=true;$('qr').removeAttribute('src');}
+   const pairing=pending&&command.kind==='link';
+   $('pairing-placeholder').hidden=!$('qr').hidden;
+   $('pairing-placeholder').classList.toggle('is-loading',Boolean(pairing));
+   $('pairing-title').textContent=pairing?'جارٍ تجهيز رمز الربط…':connection?.session_ready&&connection.enabled?'الرقم مرتبط بالمشروع':connection&&!connection.enabled?'الرقم مفصول':'اربط رقمك بواتساب';
+   $('pairing-help').textContent=pairing?'ستظهر الصورة هنا تلقائيًا. يمكنك متابعة الربط بنفس الزر دون بدء طلب جديد.':'اضغط توليد QR جديد، ثم امسحه من الأجهزة المرتبطة في تطبيق واتساب.';
+   showQrExpiry();
    $('sync').textContent='الجروبات المتزامنة: '+d.directory.length+(d.sync?.pending?' · جاري طلب تحديث الأسماء':'')+(d.sync?.last_completed?' · آخر تحديث: '+new Date(d.sync.last_completed).toLocaleString('ar-EG',{timeZone:'Africa/Cairo'}):'');
    $('directory').replaceChildren();for(const w of d.directory)$('directory').append(element('p','',w.subject));$('import').disabled=!d.directory.length;
    if(!settingsDirty){$('auto').checked=d.settings.auto_enabled;$('manual').checked=d.settings.manual_enabled;$('min').value=d.settings.gap_min;$('max').value=d.settings.gap_max;$('limit').value=d.settings.daily_limit;}
@@ -101,7 +108,7 @@
   finally{
    connectionBusy=false;const c=data?.connection,cmd=c?.control,pending=cmd&&!cmd.done_at;
    $('disconnect').disabled=Boolean(c&&!c.enabled&&!c.session_ready&&!pending);
-   $('generate-qr').disabled=Boolean(pending&&cmd.kind==='link'&&cmd.result!=='failed');
+   $('generate-qr').disabled=false;
   }
  }
  $('disconnect').onclick=()=>connectionAction('disconnect');
@@ -130,5 +137,12 @@
  $('save').onclick=async()=>{const button=$('save');button.disabled=true;try{await post({action:'settings',auto:$('auto').checked,manual:$('manual').checked,min:Number($('min').value),max:Number($('max').value),limit:Number($('limit').value)});settingsDirty=false;button.textContent='حفظ إعدادات الإرسال';notice('تم حفظ إعدادات الإرسال');await load();}catch{notice('تعذر حفظ الإعدادات؛ راجع الفاصل والحد اليومي.');}finally{button.disabled=false;}};
  $('refresh').onclick=async()=>{try{await post({action:'refresh'});notice('تم طلب مزامنة أسماء الجروبات.');await load();}catch{notice('تعذر طلب المزامنة');}};
  $('import').onclick=async()=>{const button=$('import');button.disabled=true;try{const result=await post({action:'import-groups'});notice('تم استيراد '+result.imported+' جروب. الجروبات الجديدة موقوفة بدون تصريح إرسال.');await load();}catch{notice('تعذر استيراد الجروبات');}finally{button.disabled=false;}};
- load();setInterval(load,10000);
+ function showQrExpiry(){
+  const expires=data?.qr_expires_at?new Date(data.qr_expires_at).getTime():0;
+  if(expires&&expires<=Date.now()){$('qr').hidden=true;$('qr').removeAttribute('src');$('pairing-placeholder').hidden=false;}
+  $('qr-expiry').textContent=!$('qr').hidden&&expires?'رمز صالح لمدة '+Math.max(0,Math.ceil((expires-Date.now())/1000))+' ثانية · يتجدد تلقائيًا':'';
+ }
+ setInterval(showQrExpiry,1000);
+ async function poll(){await load();setTimeout(poll,data?.connection?.control&&!data.connection.control.done_at?2000:10000);}
+ poll();
 })();

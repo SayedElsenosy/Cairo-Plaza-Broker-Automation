@@ -1,0 +1,38 @@
+name: Connect or disconnect WhatsApp
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Inspect only; never connect or send
+        type: boolean
+        default: true
+permissions:
+  contents: read
+concurrency:
+  group: broker-whatsapp-session
+  cancel-in-progress: false
+jobs:
+  connection:
+    if: github.event.repository.private == false && vars.BROKER_CLOUD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+      DRY_RUN: ${{ inputs.dry_run }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --ignore-scripts --omit=dev --prefix sender
+      - run: npm install --ignore-scripts --omit=dev
+      - name: Process connection request only
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            node sender/src/cloud.mjs --manage --dry-run
+          else
+            node sender/src/cloud.mjs --manage
+          fi

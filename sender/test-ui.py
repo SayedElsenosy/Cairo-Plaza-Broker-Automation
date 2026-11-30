@@ -193,9 +193,11 @@ with sync_playwright() as p:
  state['connection']={'enabled':True,'session_ready':True,'control':None}
  page.goto('https://sender-test.invalid/#whatsapp');page.wait_for_load_state('networkidle')
  page.locator('#sender-generate-qr').click()
- page.get_by_text('الطلب محفوظ؛ بانتظار العامل السحابي. الإرسال مقفول.',exact=True).wait_for()
+ page.get_by_text('الطلب محفوظ؛ اضغط متابعة الربط لبدء التشغيل الآن. الإرسال مقفول.',exact=True).wait_for()
  assert posts[-1]['action']=='qr'
- assert page.locator('#sender-generate-qr').is_disabled()
+ assert page.locator('#sender-generate-qr').is_enabled()
+ assert page.locator('#sender-pairing-placeholder').is_visible()
+ assert 'متابعة الربط' in page.locator('#sender-generate-qr').inner_text()
  assert page.locator('#sender-disconnect').is_enabled()
  assert page.locator('#sender-auto').is_disabled() and not page.locator('#sender-auto').is_checked()
  assert page.locator('#sender-manual').is_disabled() and not page.locator('#sender-manual').is_checked()
@@ -205,7 +207,7 @@ with sync_playwright() as p:
  page.reload();page.wait_for_load_state('networkidle')
  assert page.locator('#sender-qr').is_visible()
  page.locator('#sender-disconnect').click()
- page.get_by_text('الطلب محفوظ؛ بانتظار العامل السحابي. الإرسال مقفول.',exact=True).wait_for()
+ page.get_by_text('الطلب محفوظ؛ اضغط متابعة الربط لبدء التشغيل الآن. الإرسال مقفول.',exact=True).wait_for()
  assert posts[-1]['action']=='disconnect' and not page.locator('#sender-qr').is_visible()
  state['connection']={'enabled':False,'session_ready':False,'control':{'kind':'disconnect','result':'disconnected','done_at':'2026-11-29'}}
  page.reload();page.wait_for_load_state('networkidle')

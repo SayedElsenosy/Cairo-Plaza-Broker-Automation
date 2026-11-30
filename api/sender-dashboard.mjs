@@ -4,7 +4,8 @@ import {cairoDate} from '../src/offer-client.mjs';
 import {validId,validGroup,validSettings} from '../src/sender-settings.mjs';
 import {importDirectory} from '../src/import-groups.mjs';
 import {requestConnectionControl} from '../src/connection-control.mjs';
-export function createSenderDashboard({dbFactory=database,authorize=admin}={}){return async function handler(req,res){
+import {triggerConnection} from '../src/connection-trigger.mjs';
+export function createSenderDashboard({dbFactory=database,authorize=admin,trigger=triggerConnection}={}){return async function handler(req,res){
  privateHeaders(res);
  try{
   if(!['GET','POST'].includes(req.method))return res.status(405).json({ok:false});
@@ -26,12 +27,16 @@ export function createSenderDashboard({dbFactory=database,authorize=admin}={}){r
    const clock=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date());
    const cloud={last_run:wa?.cloud_run_at,last_success:wa?.cloud_success_at,result:wa?.cloud_result,mode:wa?.cloud_mode,
     stale:Boolean(settings.auto_enabled&&clock>=settings.daily_time.slice(0,5)&&(!wa?.cloud_success_at||Date.now()-new Date(wa.cloud_success_at)>20*60000))};
-   return res.status(200).json({ok:true,settings,cloud,connection:{enabled:wa.connection_enabled,session_ready:wa.session_ready,control:control||null},copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,directory,groups,sync});
+   return res.status(200).json({ok:true,settings,cloud,connection:{enabled:wa.connection_enabled,session_ready:wa.session_ready,control:control||null},copy:{engine:wa?.copy_engine||'template',detail:wa?.copy_detail||'not_configured',checked_at:wa?.copy_checked_at},online,linked:online&&wa?.linked,detail:online?wa.detail:'sender_offline',qr:online&&new Date(wa?.qr_expires_at)>new Date()?wa.qr_data_url:null,qr_expires_at:wa.qr_expires_at,directory,groups,sync});
   }
   const b=req.body||{};
   if(b.action==='disconnect'||b.action==='qr'){
-   const command=await requestConnectionControl(sql,b.action==='qr'?'link':'disconnect');
-   return res.status(202).json({ok:true,status:'queued',command});
+   const [pending]=b.action==='qr'?await sql`SELECT c.id::text,c.kind,c.generation::text,c.result,r.heartbeat_at FROM wa_commands c JOIN wa_link_state r ON c.generation=r.control_generation WHERE c.kind='link' AND c.done_at IS NULL AND c.attempts<3 ORDER BY c.id DESC LIMIT 1`:[];
+   const command=pending||await requestConnectionControl(sql,b.action==='qr'?'link':'disconnect');
+   const active=pending&&['processing','waiting_scan'].includes(pending.result)&&pending.heartbeat_at&&Date.now()-new Date(pending.heartbeat_at)<30000;
+   const started=active||await trigger(req);
+   if(!active)await sql`UPDATE wa_commands SET result=${started?'starting':'dispatch_deferred'},retry_at=now() WHERE id=${command.id} AND done_at IS NULL AND (result IS NULL OR result IN ('failed','dispatch_deferred','starting'))`;
+   return res.status(202).json({ok:true,status:started?'starting':'queued',command:{id:command.id,kind:command.kind,generation:command.generation}});
   }
   if(b.action==='import-groups')return res.status(200).json({ok:true,...await importDirectory(sql)});
   if(b.action==='settings'){

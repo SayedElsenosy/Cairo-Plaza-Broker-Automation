@@ -21,8 +21,8 @@ async function fixture(){
 }
 const noSend=async()=>{throw Error('must never send');};
 const wait=async(_wa,{guard})=>guard();
-async function api(f,body,{origin='https://cairo-plaza-broker-automation.vercel.app',authorized=true}={}){
- const handler=createSenderDashboard({dbFactory:()=>f.sql,authorize:async()=>authorized});
+async function api(f,body,{origin='https://cairo-plaza-broker-automation.vercel.app',authorized=true,trigger=async()=>false}={}){
+ const handler=createSenderDashboard({dbFactory:()=>f.sql,authorize:async()=>authorized,trigger});
  const res={setHeader(){},status(code){this.code=code;return this;},json(value){this.body=value;return this;}};
  await handler({method:'POST',headers:{origin},body},res);return res;
 }
@@ -98,6 +98,18 @@ test('explicit refresh in cloud management preserves auth and does not revoke or
   await f.sql`INSERT INTO wa_commands(kind) VALUES('refresh-groups')`;let refreshes=0;
   const makeWhatsApp=async()=>({start:async()=>{},stop:async()=>{},refreshGroups:async()=>{refreshes++;},logout:noSend,send:noSend});
   assert.equal(await runConnectionCommand({db:f.db,makeWhatsApp,wait}),'groups_refreshed');assert.equal(refreshes,1);
+  assert.equal((await f.sql`SELECT count(*)::int n FROM wa_auth_state`)[0].n,1);
+ }finally{await f.pg.close();}
+});
+test('repeated QR clicks reuse pending request and wake it without clearing session again',async()=>{
+ const f=await fixture();try{
+  let wakes=0;const trigger=async()=>{wakes++;return true;};
+  const one=await api(f,{action:'qr'},{trigger});
+  const two=await api(f,{action:'qr'},{trigger});
+  assert.equal(one.body.status,'starting');assert.equal(one.body.command.id,two.body.command.id);
+  assert.equal(Number((await f.sql`SELECT control_generation FROM wa_link_state`)[0].control_generation),1);
+  await f.sql`UPDATE wa_commands SET result='waiting_scan'`;await f.sql`UPDATE wa_link_state SET heartbeat_at=now()`;
+  await api(f,{action:'qr'},{trigger});assert.equal(wakes,2);
   assert.equal((await f.sql`SELECT count(*)::int n FROM wa_auth_state`)[0].n,1);
  }finally{await f.pg.close();}
 });

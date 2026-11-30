@@ -1,3 +1,4 @@
+import {controlTrigger} from './control-trigger.mjs';
 const repo='SayedElsenosy/Cairo-Plaza-Broker-Automation';
 export const schedules={'*/5 * * * *':'send.yml','7 * * * *':'prepare-daily.yml'};
 
@@ -28,7 +29,7 @@ export async function dispatchScheduled(controller,env,{fetchImpl=fetch,log=valu
  return result;
 }
 export default {
- // No public HTTP endpoint. This Worker only triggers existing GitHub workflows.
- fetch(){return new Response('Not found',{status:404});},
+ // The control endpoint trusts only this production dashboard's signed identity.
+ fetch:controlTrigger,
  async scheduled(controller,env){await dispatchScheduled(controller,env);}
 };
