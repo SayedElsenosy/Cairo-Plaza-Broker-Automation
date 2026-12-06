@@ -1,3 +1,4 @@
+import {renderCatalogPdf,restoreCatalog} from './catalog-campaign.mjs';
 import {fullMessage} from './ai-message.mjs';
 import {floorInventory} from './payment-policy.mjs';
 import {createCampaign,createDailyCampaign,chooseUnit,inventorySummary,verifyOffer,verifySummary} from './campaign.mjs';
@@ -17,6 +18,12 @@ export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
   return res;
  }
  const client={
+  async projects(date){const j=await (await call('/api/broker/v2/catalog?'+new URLSearchParams({date}))).json();
+   if(j.date!==date||!Array.isArray(j.projects)||!j.projects.every(p=>typeof p.id==='string'&&typeof p.name==='string'))throw Error('Project catalog unavailable');return j.projects;},
+  async catalog(date,projectId){return (await call('/api/broker/v2/catalog?'+new URLSearchParams({date,projectId}))).json();},
+  async catalogQuote(args){const response=await call('/api/broker/v2/offer',args),j=await response.json();
+   if(j.language!=='ar'||!j.broker?.snapshotHash||response.headers.get('x-offer-snapshot-sha256')!==j.broker.snapshotHash)throw Error('Invalid broker quote');
+   return j;},
   async plans(){const r=await call('/api/broker/v1/plans');const j=await r.json();if(!Array.isArray(j.plans)||!j.plans.every(p=>typeof p.id==='string'&&typeof p.name==='string'&&Number.isInteger(p.months)))throw Error('Invalid payment plans');return j.plans;},
   async inventory(date,planId){const params=new URLSearchParams({date,format:'node-v1'});if(planId)params.set('planId',planId);const r=await call('/api/broker/v1/inventory?'+params);const j=await r.json();if(j.date!==date||!Array.isArray(j.units))throw Error('Invalid inventory envelope');
    if(j.format==='node-v1'){
@@ -73,6 +80,7 @@ export async function prepareDaily(client,{date=cairoDate(),history=[],planId,co
 
 export async function restoreCampaign(client,saved,today=cairoDate()){
  if(!saved||saved.date!==today||!['prepared','approved'].includes(saved.status)||!saved.planId||!saved.summaryHash)throw Error('Campaign cannot be reused');
+ if(saved.projectId&&saved.projectId!=='cairo-plaza'){if(!saved.automatic)throw Error('Campaign cannot be reused');return restoreCatalog({client,saved,today,render:renderCatalogPdf});}
  const inventory=()=>client.floorInventory?client.floorInventory(today):client.inventory(today,saved.planId);
  const units=await inventory();
  const match=units.filter(u=>u.code===saved.code&&u.floor===saved.floor&&u.plan?.id===saved.planId);
