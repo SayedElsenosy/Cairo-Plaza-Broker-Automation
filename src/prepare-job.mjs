@@ -21,7 +21,8 @@ export async function runPrepareJob({sql=database(),env=process.env,now=new Date
   if(!/^\d{4}-\d{2}-\d{2}$/.test(env.BROKER_DAILY_START_DATE??'')||date<env.BROKER_DAILY_START_DATE)
    return {status:'automatic_not_started',date};
   const client=clientFactory({baseUrl:env.OFFER_API_BASE_URL,token:oidcToken??env.OFFER_API_TOKEN});
-  return {...await automatic({sql,client,date,prepare}),date};
+  const multi=/^\d{4}-\d{2}-\d{2}$/.test(env.BROKER_MULTIPROJECT_START_DATE??'')&&date>=env.BROKER_MULTIPROJECT_START_DATE;
+  return {...await automatic({sql,client,date,prepare,multi}),date};
  }
  const exists=await sql`SELECT 1 FROM campaigns WHERE campaign_date=${date}::date`;
  if(exists.length)return {status:'already_prepared',date};

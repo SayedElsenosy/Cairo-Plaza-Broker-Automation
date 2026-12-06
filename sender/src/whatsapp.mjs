@@ -75,10 +75,11 @@ export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syn
    if(!linked)throw Error('whatsapp_disconnected');
    if(job.kind==='test')return sock.sendMessage(job.jid,{text:'✅ اختبار ربط كايرو بلازا — تم بناءً على طلب مسؤول النظام.'},{messageId});
    const post=formatWhatsAppPost(campaign.post);
-   if(post.length<=1024)return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`,caption:post},{messageId});
+   const filePrefix=campaign.projectId?.replace(/[^a-z0-9-]/gi,'').slice(0,80)||'Cairo-Plaza';
+   if(post.length<=1024)return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`${filePrefix}-${campaign.date}.pdf`,caption:post},{messageId});
    const text=await sock.sendMessage(job.jid,{text:post},{messageId:messageId+'A'});await onText(text?.key?.id);
    await connectionGuard(sql,generation);
-   return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`Cairo-Plaza-${campaign.date}.pdf`},{messageId});
+   return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`${filePrefix}-${campaign.date}.pdf`},{messageId});
   },
   async stop(){stopped=true;linked=false;clearTimeout(timer);clearTimeout(groupTimer);clearInterval(periodic);sock?.end(undefined);await events;await auth?.flush();await publish('stopped');}
  };
