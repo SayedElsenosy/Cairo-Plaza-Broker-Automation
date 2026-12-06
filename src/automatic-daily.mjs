@@ -9,14 +9,14 @@ export function preparationWindow(clock,sendTime){
 
 // Lasting, conservative deduplication: a send with an unknown receipt is not safe to repeat.
 export async function previouslyOffered(date,sql){
- return sql`SELECT DISTINCT
-  COALESCE(j.campaign_unit_code,q.unit_code,c.unit_code) AS code,COALESCE(q.floor,CASE WHEN j.campaign_unit_code IS NULL OR j.campaign_unit_code=c.unit_code THEN c.floor END) AS floor
+ return sql`SELECT
+  COALESCE(j.campaign_unit_code,q.unit_code,c.unit_code) AS code,COALESCE(q.floor,CASE WHEN j.campaign_unit_code IS NULL OR j.campaign_unit_code=c.unit_code THEN c.floor END) AS floor, max(j.campaign_date)::text AS date
   FROM wa_jobs j LEFT JOIN campaign_queue q ON q.id=j.campaign_queue_id
   LEFT JOIN campaigns c ON c.campaign_date=j.campaign_date
   WHERE j.kind='auto' AND j.campaign_date < ${date}::date
   AND (j.status IN ('sent','sending','uncertain') OR EXISTS
    (SELECT 1 FROM wa_attempts a WHERE a.job_id=j.id AND a.network_started))
-  AND COALESCE(j.campaign_unit_code,q.unit_code,c.unit_code) IS NOT NULL`;
+  AND COALESCE(j.campaign_unit_code,q.unit_code,c.unit_code) IS NOT NULL GROUP BY 1,2`;
 }
 
 // A single statement works with both the Neon HTTP sql tag and PostgreSQL.

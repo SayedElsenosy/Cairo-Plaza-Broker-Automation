@@ -51,7 +51,7 @@ export async function prepareDaily(client,{date=cairoDate(),history=[],planId,co
  const units=await inventory();
  if(automatic)inventorySummary(units); // Reject ambiguous source identities before making a selection.
  if(selection&&!units.some(u=>u.code===selection.code&&u.floor===selection.floor))throw Error('Selected unit unavailable');
- const chosen=chooseUnit(selection?units.filter(u=>u.code===selection.code&&u.floor===selection.floor):units,history,date,{exclude,randomIndex});
+ const chosen=chooseUnit(selection?units.filter(u=>u.code===selection.code&&u.floor===selection.floor):units,history,date,{exclude,randomIndex,smallestPerFloor:automatic});
  const c=createDailyCampaign(chosen,date,automatic?[chosen]:units,copy);
  let generated={};
  if(client.message){
