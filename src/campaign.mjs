@@ -18,7 +18,7 @@ export function snapshot(u){
  if(outdoor&&(!pos(u.outdoorArea)||!int(u.outdoorPricePerMeterMinor)))throw Error('Incomplete outdoor pricing');
  return {project:u.project,code:u.code,revision:u.revision,floor:u.floor,type:u.type,area:u.area,pricePerMeterMinor:u.pricePerMeterMinor,totalMinor:u.totalMinor,outdoorArea:u.outdoorArea??null,outdoorPricePerMeterMinor:u.outdoorPricePerMeterMinor??null,plan:{id:p.id,payments:p.payments.map(x=>({kind:x.kind,amountMinor:x.amountMinor,dueDate:x.dueDate}))}};
 }
-export function chooseUnit(units,history=[],date,{exclude=[],randomIndex=randomInt}={}){
+export function chooseUnit(units,history=[],date,{exclude=[],randomIndex=randomInt,smallestPerFloor=false}={}){
  if(!validDate(date))throw Error('Cairo date required');
  const valid=units.flatMap(u=>{try{return [{raw:u,s:snapshot(u)}]}catch{return []}});
  if(!valid.length)throw Error('No verified available units');
@@ -28,6 +28,21 @@ export function chooseUnit(units,history=[],date,{exclude=[],randomIndex=randomI
  const unknownFloor=new Set(exclude.filter(u=>!u.floor).map(u=>String(u.code).normalize('NFKC').trim().toUpperCase()));
  const candidates=valid.filter(u=>!recent.has(key(u.s))&&!avoid.has(key(u.s))&&!unknownFloor.has(u.s.code.normalize('NFKC').trim().toUpperCase()));
  if(!candidates.length)throw Error('No non-repeated available units');
+ if(smallestPerFloor){
+  // Take the smallest candidate for each floor, then give the least recently
+  // featured floor its turn. Random selection remains available for manual drafts.
+  const last=new Map();
+  for(const row of [...history,...exclude]){
+   if(row.floor&&row.date&&row.date<=date&&row.date>(last.get(row.floor)||''))last.set(row.floor,row.date);
+  }
+  const bySize=(a,b)=>a.s.area-b.s.area||a.s.code.localeCompare(b.s.code,'en',{numeric:true})||a.s.floor.localeCompare(b.s.floor);
+  const floorPicks=new Map();
+  for(const row of candidates){
+   const current=floorPicks.get(row.s.floor);
+   if(!current||bySize(row,current)<0)floorPicks.set(row.s.floor,row);
+  }
+  return [...floorPicks.values()].sort((a,b)=>(last.get(a.s.floor)||'').localeCompare(last.get(b.s.floor)||'')||bySize(a,b))[0].raw;
+ }
  const index=randomIndex(candidates.length);
  if(!Number.isInteger(index)||index<0||index>=candidates.length)throw Error('Invalid random selection');
  return candidates[index].raw;

@@ -9,3 +9,16 @@ test('rotate unit selection',()=>assert.equal(chooseUnit([unit,{...unit,code:'B'
 test('reject outdated inventory or PDF metadata',()=>{const c=createCampaign(unit,date);const o={snapshotHash:c.snapshotHash,contentType:'application/pdf',bytes:Buffer.from('%PDF-1.7 demo')};assert.equal(verifyOffer(c,o,unit).post,c.post);assert.throws(()=>verifyOffer(c,o,{...unit,revision:'2'}));assert.throws(()=>verifyOffer(c,{...o,snapshotHash:'bad'},unit));});
 test('rotate intros',()=>assert.notEqual(createCampaign(unit,date).post,createCampaign(unit,'2026-11-29').post));
 test('reject impossible calendar dates',()=>assert.throws(()=>createCampaign(unit,'2026-02-30')));
+
+test('automatic selection takes the smallest unit on each floor and rotates floors',()=>{
+ const stock=[
+  {...unit,code:'T-100',area:100},
+  {...unit,code:'T-55',area:55},
+  {...unit,code:'G-120',floor:'ground',area:120},
+  {...unit,code:'G-75',floor:'ground',area:75},
+ ];
+ const opt={smallestPerFloor:true,randomIndex:()=>0};
+ assert.equal(chooseUnit(stock,[],date,opt).code,'T-55');
+ assert.equal(chooseUnit(stock,[],date,{...opt,exclude:[{code:'T-55',floor:'third',date:'2026-11-27'}]}).code,'G-75');
+ assert.equal(chooseUnit(stock,[],date,{...opt,exclude:[{code:'G-75',floor:'ground',date:'2026-11-20'},{code:'T-55',floor:'third',date:'2026-11-27'}]}).code,'G-120');
+});

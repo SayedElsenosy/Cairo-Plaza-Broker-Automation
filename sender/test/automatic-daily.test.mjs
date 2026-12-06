@@ -33,7 +33,7 @@ test('scheduled entry point creates one verified campaign, excludes old sends an
   await sql`INSERT INTO broker_group_schedule_drafts(group_id,daily_time,paused) VALUES(${g.id},'23:50',false),(${off.id},'00:00',true)`;
   await sql`INSERT INTO campaigns(campaign_date,unit_code,floor,snapshot_hash,post) VALUES(${previous},'OLD','ground',repeat('a',64),'old')`;
   await sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid,status,message_id) VALUES(${g.id},${previous},'auto','123456@g.us','sent','synthetic-old-receipt')`;
-  assert.deepEqual(await previouslyOffered(date,sql),[{code:'OLD',floor:'ground'}]);
+  assert.deepEqual(await previouslyOffered(date,sql),[{code:'OLD',floor:'ground',date:previous}]);
   // Simulate 22:10 Cairo on the same day regardless of DST.
   const slot=new Date(date+'T20:10:00Z');
   const zoneHour=new Intl.DateTimeFormat('en-GB',{timeZone:'Africa/Cairo',hour:'2-digit',hourCycle:'h23'}).format(slot);
