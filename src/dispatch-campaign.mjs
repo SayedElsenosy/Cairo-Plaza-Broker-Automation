@@ -2,7 +2,8 @@
 export async function readDispatchCampaign(date,sql){
  const [row]=await sql`SELECT c.id::text,c.campaign_date::text AS date,c.unit_code AS code,c.floor,
  c.snapshot_hash AS "snapshotHash",c.summary_hash AS "summaryHash",c.payment_plan_id AS "planId",
- c.post,c.status,c.queue_id::text AS "queueId",c.queue_version AS "queueVersion",q.name
+ c.post,c.status,c.queue_id::text AS "queueId",c.queue_version AS "queueVersion",q.name,
+ COALESCE(q.message_draft->>'kind'='automatic_daily',false) AS automatic
  FROM campaigns c JOIN campaign_queue q ON q.id=c.queue_id
  WHERE c.campaign_date=${date}::date AND c.status IN ('prepared','approved')
  AND q.status='activated' AND q.activated_date=c.campaign_date AND q.version=c.queue_version
@@ -12,5 +13,5 @@ export async function readDispatchCampaign(date,sql){
  return row||null;
 }
 export function sameDispatch(a,b){
- return Boolean(a&&b&&a.queueId===b.queueId&&a.queueVersion===b.queueVersion&&a.post===b.post&&a.code===b.code&&a.floor===b.floor&&a.planId===b.planId&&a.snapshotHash===b.snapshotHash&&a.summaryHash===b.summaryHash);
+ return Boolean(a&&b&&a.queueId===b.queueId&&a.queueVersion===b.queueVersion&&Boolean(a.automatic)===Boolean(b.automatic)&&a.post===b.post&&a.code===b.code&&a.floor===b.floor&&a.planId===b.planId&&a.snapshotHash===b.snapshotHash&&a.summaryHash===b.summaryHash);
 }
