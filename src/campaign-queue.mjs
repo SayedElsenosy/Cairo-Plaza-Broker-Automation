@@ -11,7 +11,7 @@ export async function activateNextScheduled({sql,client,date=cairoDate(),now=()=
  if(await readDispatchCampaign(date,sql))return {status:'already_prepared'};
  const existing=await readCampaign(date,sql);
  if(existing&&existing.status!=='stale')return {status:'campaign_identity_conflict'};
- const [q]=await sql`SELECT q.*,q.id::text,q.start_date::text FROM campaign_queue q WHERE q.status='scheduled' AND q.start_date<=${date}::date ORDER BY (q.start_date=${date}::date) DESC,q.start_date,q.id LIMIT 1`;
+ const [q]=await sql`SELECT q.*,q.id::text,q.start_date::text FROM campaign_queue q WHERE q.status='scheduled' AND q.start_date=${date}::date ORDER BY q.id LIMIT 1`;
  if(!q)return {status:'empty'};
  if(new Date(q.next_attempt_at)>now())return {status:'retry_wait'};
  try{

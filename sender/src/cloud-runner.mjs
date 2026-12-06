@@ -47,16 +47,20 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
     await createScheduler({sql,wa:{},env,prepareEnabled:false}).initialize();
     if(env.SENDER_SEND_ENABLED==='true'){
      // Construct the offer client only if a saved campaign actually needs activation.
-     const [q]=await sql`SELECT 1 FROM campaign_queue q CROSS JOIN wa_sender_settings w WHERE w.id=1 AND w.auto_enabled AND q.status='scheduled' AND q.start_date<=${cairoDate()}::date LIMIT 1`;
+     const [q]=await sql`SELECT 1 FROM campaign_queue q CROSS JOIN wa_sender_settings w WHERE w.id=1 AND w.auto_enabled AND q.status='scheduled' AND q.start_date=${cairoDate()}::date LIMIT 1`;
      if(q)await activateNextScheduled({sql,client:createOfferClient({baseUrl:env.OFFER_API_BASE_URL,token:env.OFFER_API_TOKEN})});
     }
     await sql`UPDATE wa_jobs SET status='expired',updated_at=now() WHERE campaign_date<${cairoDate()}::date AND status IN ('pending','retry','preparing')`;
    }
-   const job=await dueJob(sql);
+   const job=await dueJob(sql,new Date(),{enqueue:!dryRun&&env.SENDER_SEND_ENABLED==='true'});
    if(dryRun)result=job?'dry_run_due':'dry_run_idle';
    else if(env.SENDER_SEND_ENABLED!=='true')result='send_disabled';
    else if(!connection.connection_enabled)result='connection_disabled';
-   else if(!job)result='idle';
+   else if(!job){
+    const [runtime]=await sql`SELECT session_ready FROM wa_link_state WHERE id=1`;
+    const [queued]=await sql`SELECT 1 FROM wa_jobs WHERE campaign_date=${cairoDate()}::date AND status IN ('pending','retry') LIMIT 1`;
+    result=queued&&!runtime?.session_ready?'waiting_whatsapp_link':'idle';
+   }
    if(result){
     // A dry-run proves inspection only, never delivery readiness.
     await sql`UPDATE wa_link_state SET cloud_success_at=now(),cloud_result=${result} WHERE id=1`;

@@ -24,8 +24,9 @@ export function chooseUnit(units,history=[],date,{exclude=[],randomIndex=randomI
  if(!valid.length)throw Error('No verified available units');
  const key=u=>JSON.stringify([u.floor,String(u.code).normalize('NFKC').trim().toUpperCase()]);
  const recent=new Set(history.filter(h=>h.date<=date&&Date.parse(date)-Date.parse(h.date)<30*86400000).map(key));
- const avoid=new Set(exclude.map(key));
- const candidates=valid.filter(u=>!recent.has(key(u.s))&&!avoid.has(key(u.s)));
+ const avoid=new Set(exclude.filter(u=>u.floor).map(key));
+ const unknownFloor=new Set(exclude.filter(u=>!u.floor).map(u=>String(u.code).normalize('NFKC').trim().toUpperCase()));
+ const candidates=valid.filter(u=>!recent.has(key(u.s))&&!avoid.has(key(u.s))&&!unknownFloor.has(u.s.code.normalize('NFKC').trim().toUpperCase()));
  if(!candidates.length)throw Error('No non-repeated available units');
  const index=randomIndex(candidates.length);
  if(!Number.isInteger(index)||index<0||index>=candidates.length)throw Error('Invalid random selection');

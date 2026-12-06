@@ -5,9 +5,9 @@ import {readDispatchCampaign,sameDispatch} from '../../src/dispatch-campaign.mjs
 import {formatWhatsAppPost} from '../../src/whatsapp-format.mjs';
 import {allowed,cairoTime,gapMs} from './policy.mjs';
 
-export async function dueJob(sql,at=new Date()){
+export async function dueJob(sql,at=new Date(),{enqueue=true}={}){
  const date=cairoDate(at),clock=cairoTime(at);
- await sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid)
+ if(enqueue)await sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid)
  SELECT g.id,${date}::date,'auto',g.provider_group_id FROM broker_groups g
  JOIN broker_group_schedule_drafts s ON s.group_id=g.id
  JOIN whatsapp_group_directory d ON d.jid=g.provider_group_id AND d.active

@@ -28,14 +28,14 @@ test('generation error does not erase stored preview; stale tab cannot replace i
  assert.equal((await call('generate',{id:q.id,version:0,name:'draft',startDate:date})).statusCode,409);
  }finally{await f.db.close();}
 });
-test('future and unsaved campaigns never activate; queue order, same-day idempotency and next-day turn',async()=>{
+test('future and unsaved campaigns never activate; queue order, same-day idempotency and no overdue carryover',async()=>{
  const f=await setup();try{await f.sql`UPDATE wa_sender_settings SET auto_enabled=true`;let calls=0;
  await f.sql`INSERT INTO campaign_queue(name,start_date) VALUES('unsaved',${date}::date)`;const first=await seed(f,{start:'2026-11-29'}),second=await seed(f,{name:'second',start:'2026-11-29'});
  const run=(day)=>activateNextScheduled({sql:f.sql,client:{},date:day,now:()=>new Date(day+'T12:00:00Z'),prepare:async(c,opts)=>{calls++;assert.ok(opts.selection);assert.ok(opts.draft);return {...preview(),date:opts.date};}});
  assert.equal((await run(date)).status,'empty');assert.equal(calls,0);
  assert.equal((await run('2026-11-29')).status,'activated');assert.equal(calls,1);assert.equal((await f.sql`SELECT queue_id::text FROM campaigns WHERE campaign_date='2026-11-29'`)[0].queue_id,first.id);
  assert.equal((await run('2026-11-29')).status,'already_prepared');assert.equal(calls,1);
- assert.equal((await run('2026-11-30')).status,'activated');assert.equal((await f.sql`SELECT queue_id::text FROM campaigns WHERE campaign_date='2026-11-30'`)[0].queue_id,second.id);
+ assert.equal((await run('2026-11-30')).status,'empty');assert.equal(calls,1);assert.equal((await f.sql`SELECT status FROM campaign_queue WHERE id=${second.id}`)[0].status,'scheduled');
  }finally{await f.db.close();}
 });
 test('master switch, reviewed terms changes, provider retry and disabled-during-preflight protect dispatch',async()=>{

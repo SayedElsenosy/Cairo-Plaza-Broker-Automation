@@ -1,6 +1,6 @@
 import {fullMessage} from './ai-message.mjs';
 import {floorInventory} from './payment-policy.mjs';
-import {createDailyCampaign,chooseUnit,verifyOffer,verifySummary} from './campaign.mjs';
+import {createCampaign,createDailyCampaign,chooseUnit,inventorySummary,verifyOffer,verifySummary} from './campaign.mjs';
 export function cairoDate(now=new Date()){
  const p=new Intl.DateTimeFormat('en-CA',{timeZone:'Africa/Cairo',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(now);
  const v=k=>p.find(x=>x.type===k).value;return v('year')+'-'+v('month')+'-'+v('day');
@@ -46,15 +46,28 @@ export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
  };
  client.floorInventory=date=>floorInventory(client,date);return client;
 }
-export async function prepareDaily(client,{date=cairoDate(),history=[],planId,copy,draft,selection,exclude=[],randomIndex}={}){
+export async function prepareDaily(client,{date=cairoDate(),history=[],planId,copy,draft,selection,exclude=[],randomIndex,automatic=false}={}){
  const inventory=()=>client.floorInventory?client.floorInventory(date):client.inventory(date,planId);
  const units=await inventory();
+ if(automatic)inventorySummary(units); // Reject ambiguous source identities before making a selection.
  if(selection&&!units.some(u=>u.code===selection.code&&u.floor===selection.floor))throw Error('Selected unit unavailable');
- const chosen=chooseUnit(selection?units.filter(u=>u.code===selection.code&&u.floor===selection.floor):units,history,date,{exclude,randomIndex}),c=createDailyCampaign(chosen,date,units,copy),generated=client.message?await fullMessage(client,chosen,date,units,draft):{},pdf=await client.pdf(c),fresh=await inventory();
+ const chosen=chooseUnit(selection?units.filter(u=>u.code===selection.code&&u.floor===selection.floor):units,history,date,{exclude,randomIndex});
+ const c=createDailyCampaign(chosen,date,automatic?[chosen]:units,copy);
+ let generated={};
+ if(client.message){
+  try{generated=await fullMessage(client,chosen,date,units,draft);}
+  catch(error){if(!automatic||draft)throw error;}
+ }
+ // A verified unit-only post is safe if AI is unavailable. Do not rely on
+ // marketing copy or a project-wide summary that can change between groups.
+ if(automatic&&!generated.post){
+  generated={post:createCampaign(chosen,date).post,messageEngine:'verified_fallback'};
+ }
+ const pdf=await client.pdf(c),fresh=await inventory();
  if(!client.floorInventory&&planId&&c.snapshot.plan.id!==planId)throw Error('Payment plan differs from selection');
  const matching=fresh.filter(u=>u.code===c.code&&u.floor===c.floor&&u.plan?.id===c.snapshot.plan.id);
  if(matching.length!==1)throw Error('Unit or payment plan no longer unique and available');
- verifySummary(c,fresh);
+ verifySummary(c,automatic?matching:fresh);
  return {...c,...verifyOffer(c,pdf,matching[0]),...generated};
 }
 
@@ -64,11 +77,11 @@ export async function restoreCampaign(client,saved,today=cairoDate()){
  const units=await inventory();
  const match=units.filter(u=>u.code===saved.code&&u.floor===saved.floor&&u.plan?.id===saved.planId);
  if(match.length!==1)throw Error('Saved campaign changed');
- const c=createDailyCampaign(match[0],today,units);
+ const c=createDailyCampaign(match[0],today,saved.automatic?[match[0]]:units);
  if(c.snapshotHash!==saved.snapshotHash||c.summaryHash!==saved.summaryHash)throw Error('Saved campaign changed');
  const pdf=await client.pdf(c),fresh=await inventory();
  const current=fresh.filter(u=>u.code===saved.code&&u.floor===saved.floor&&u.plan?.id===saved.planId);
  if(current.length!==1)throw Error('Saved campaign changed');
- verifySummary(c,fresh);
+ verifySummary(c,saved.automatic?current:fresh);
  return {...c,...verifyOffer(c,pdf,current[0]),post:saved.post};
 }
