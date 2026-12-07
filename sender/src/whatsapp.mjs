@@ -5,7 +5,7 @@ import {useDbAuthState} from './auth-state.mjs';
 import {syncDirectory} from './group-directory.mjs';
 import {connectionGuard} from '../../src/connection-control.mjs';
 import {resolveWhatsAppVersion} from './wa-version.mjs';
-import {formatWhatsAppPost} from '../../src/whatsapp-format.mjs';
+import {deliveryCaption} from '../../src/broker-caption.mjs';
 export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syncGroups=true,allowQr=true,socketFactory=makeWASocket,authFactory=useDbAuthState,versionLookup=fetchLatestWaWebVersion}){
  const qrRefreshMs=20000;
  const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth,groupTimer,invalidSession=false,lastCloseCode;
@@ -79,7 +79,7 @@ export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syn
    await connectionGuard(sql,generation);
    if(!linked)throw Error('whatsapp_disconnected');
    if(job.kind==='test')return sock.sendMessage(job.jid,{text:'✅ اختبار ربط كايرو بلازا — تم بناءً على طلب مسؤول النظام.'},{messageId});
-   const post=formatWhatsAppPost(campaign.post);
+   const post=deliveryCaption(campaign);
    const filePrefix=campaign.projectId?.replace(/[^a-z0-9-]/gi,'').slice(0,80)||'Cairo-Plaza';
    if(post.length<=1024)return sock.sendMessage(job.jid,{document:Buffer.from(campaign.pdf),mimetype:'application/pdf',fileName:`${filePrefix}-${campaign.date}.pdf`,caption:post},{messageId});
    const text=await sock.sendMessage(job.jid,{text:post},{messageId:messageId+'A'});await onText(text?.key?.id);

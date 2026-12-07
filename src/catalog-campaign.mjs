@@ -80,7 +80,7 @@ export async function restoreCatalog({client,saved,today,render}){
  if(saved.summaryHash!==q.snapshotHash||saved.post!==verifiedText(q.snapshot))throw Error('Saved campaign changed');
  const pdf=await render(data.offer);
  if(Buffer.from(pdf).subarray(0,5).toString()!=='%PDF-')throw Error('Invalid verified PDF');
- return {date:today,projectId:saved.projectId,code:saved.code,floor:saved.floor,snapshotHash:saved.snapshotHash,summaryHash:saved.summaryHash,post:saved.post,pdf};
+ return {date:today,projectId:saved.projectId,code:saved.code,floor:saved.floor,snapshotHash:saved.snapshotHash,summaryHash:saved.summaryHash,post:saved.post,snapshot:q.snapshot,pdf};
 }
 
 export const renderCatalogPdf=async data=>(await import('./vendor/offer-engine.mjs')).createArabicOfferPdf(data);

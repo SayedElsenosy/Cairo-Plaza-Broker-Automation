@@ -2,11 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {createWhatsApp} from '../src/whatsapp.mjs';
+import {composeAutomaticCaption} from '../../src/broker-caption.mjs';
 import {formatWhatsAppPost} from '../../src/whatsapp-format.mjs';
 test('caption and separate text deliver the identical protected numeric values; caption limit uses formatted size',async()=>{
  const calls=[],events=new EventEmitter();
  const sql=async()=>[{control_generation:'0',connection_enabled:true}];
- const wa=createWhatsApp({sql,generation:'0',syncGroups:false,fatal:()=>assert.fail('unexpected session failure'),
+ const wa=createWhatsApp({versionLookup:async()=>({version:[2,3000,123],isLatest:true}),sql,generation:'0',syncGroups:false,fatal:()=>assert.fail('unexpected session failure'),
   authFactory:async()=>({state:{creds:{},keys:{get:async()=>({}),set:async()=>{}}},saveCreds:async()=>{},flush:async()=>{}}),
   socketFactory:()=>({ev:events,end(){},sendMessage:async(jid,payload,options)=>{calls.push({jid,payload,options});return {key:{id:'mock-receipt'}};}})
  });
@@ -23,5 +24,9 @@ test('caption and separate text deliver the identical protected numeric values; 
   await wa.send({kind:'auto',jid:'123456@g.us'},{...c,post:longer},'LONG-ID',async id=>{textReceipt=id;});
   assert.equal(calls[1].payload.text,formatWhatsAppPost(longer));assert.equal(calls[2].payload.caption,undefined);
   assert.equal(calls[2].payload.mimetype,'application/pdf');assert.equal(textReceipt,'mock-receipt');
+  const caption=composeAutomaticCaption({project:'kawn',type:'Clinic',floor:'05-5th',area:37.29,plan:{downPayment:'473969.50',months:108}});
+  await wa.send({kind:'auto',jid:'123456@g.us'},{...c,caption},'COPY-ID',async()=>assert.fail('must not send a separate text'));
+  assert.equal(calls.length,4);assert.equal(calls[3].payload.caption,caption);
+  assert.equal(calls[3].payload.mimetype,'application/pdf');
  }finally{await wa.stop();}
 });
