@@ -1,6 +1,6 @@
 import pg from 'pg';
-import {cairoDate,createOfferClient,restoreCampaign} from '../../src/offer-client.mjs';
-import {prepareCatalog,renderCatalogPdf} from '../../src/catalog-campaign.mjs';
+import {cairoDate,createOfferClient,prepareDaily,restoreCampaign} from '../../src/offer-client.mjs';
+import {prepareCatalog,projectRotation,renderCatalogPdf} from '../../src/catalog-campaign.mjs';
 import {previouslyOffered} from '../../src/automatic-daily.mjs';
 import {readDispatchCampaign} from '../../src/dispatch-campaign.mjs';
 import {tag} from './database.mjs';
@@ -16,7 +16,7 @@ try{
  const [state]=await sql`SELECT auto_enabled, EXISTS(SELECT 1 FROM wa_attempts a JOIN wa_jobs j ON j.id=a.job_id WHERE a.campaign_date=${date}::date AND j.kind='auto' AND a.network_started) AS started FROM wa_sender_settings WHERE id=1`;
  if(state?.auto_enabled!==false||state.started||!saved?.automatic||saved.projectId!==project.id||saved.queueVersion!==1)throw Error('unsafe_campaign_state');
  const client=createOfferClient({baseUrl:process.env.OFFER_API_BASE_URL,token:process.env.OFFER_API_TOKEN});
- let oldIssue=null, replacement=null, final, originalCatalogMatch=null, originalOtherFloor=false;
+ let oldIssue=null, replacement=null, final, originalCatalogMatch=null, originalOtherFloor=false, selectedProject=project.id;
  step='validate_original';
  try{final=await restoreCampaign(client,saved,date);}
  catch(e){
@@ -32,7 +32,8 @@ try{
   originalOtherFloor=inventory.available.some(x=>x.code===saved.code&&x.floor!==saved.floor);
   dbg.originalCatalogMatch=originalCatalogMatch;dbg.originalOtherFloor=originalOtherFloor;
   step='read_delivery_history';
-  const prior=(await previouslyOffered(date,sql)).filter(x=>x.project===project.id);
+  const allPrior=await previouslyOffered(date,sql);
+  const prior=allPrior.filter(x=>x.project===project.id);
   const history=[...prior,{code:saved.code,floor:null}];
   let requests=0;dbg.responses={};dbg.floorCandidates=inventory.available.filter(x=>x.floor===saved.floor).length;
   const offer=async args=>{if(++requests>24)throw Error('candidate_limit');try{const out=await client.catalogQuote(args);dbg.responses.ok=(dbg.responses.ok||0)+1;return out;}catch(e){const k=Number.isInteger(e.providerStatus)?String(e.providerStatus):e.message==='Invalid broker quote'?'invalid_quote':'other';dbg.responses[k]=(dbg.responses[k]||0)+1;throw e;}};
@@ -42,15 +43,36 @@ try{
    replacement=await prepareCatalog({client:{catalog:async()=>({...inventory,available}),catalogQuote:offer},date,project,history,render:renderCatalogPdf});
    if(replacement)break;
   }
+  if(!replacement&&inventory.available.length===0){
+   step='verify_rotating_project';
+   dbg.rotation=[];
+   const projects=projectRotation(await client.projects(date),allPrior).filter(x=>x.id!==project.id);
+   for(const proj of projects){
+    const prior=allPrior.filter(x=>x.project===proj.id);
+    requests=0;
+    try{
+     const next=proj.id==='cairo-plaza'
+      ?await prepareDaily(client,{date,exclude:prior,automatic:true})
+      :await prepareCatalog({client:{catalog:client.catalog,catalogQuote:offer},date,project:proj,history:prior,render:renderCatalogPdf});
+     if(!next){dbg.rotation.push('empty');continue;}
+     const verified=await restoreCampaign(client,{...saved,projectId:proj.id,code:next.code,floor:next.floor,
+      planId:next.snapshot.plan.id,post:next.post,snapshotHash:next.snapshotHash,summaryHash:next.summaryHash},date);
+     if(!verifiedPdf(verified.pdf))continue;
+     replacement=next;selectedProject=proj.id;final=verified;break;
+    }catch(e){dbg.rotation.push(Number.isInteger(e.providerStatus)?e.providerStatus:'not_verified');}
+   }
+  }
   if(!replacement)throw Error('no_candidate');
-  step='revalidate_replacement';
-  final=await restoreCampaign(client,{...saved,code:replacement.code,floor:replacement.floor,
-   planId:replacement.snapshot.plan.id,post:replacement.post,snapshotHash:replacement.snapshotHash,summaryHash:replacement.summaryHash},date);
+  if(!final){
+   step='revalidate_replacement';
+   final=await restoreCampaign(client,{...saved,projectId:selectedProject,code:replacement.code,floor:replacement.floor,
+    planId:replacement.snapshot.plan.id,post:replacement.post,snapshotHash:replacement.snapshotHash,summaryHash:replacement.summaryHash},date);
+  }
  }
  if(!verifiedPdf(final.pdf))throw Error('invalid_pdf');
  step='stage_verified_payload';
  const payload={date,project:project.id,sourceQueueId:saved.queueId,sourceQueueVersion:saved.queueVersion,
-   sourceHash:saved.snapshotHash,oldIssue,originalCatalogMatch,originalOtherFloor,pdfBytes:final.pdf.byteLength,
+   sourceHash:saved.snapshotHash,selectedProject,oldIssue,originalCatalogMatch,originalOtherFloor,pdfBytes:final.pdf.byteLength,
    replacement:replacement?{code:replacement.code,floor:replacement.floor,post:replacement.post,snapshot:replacement.snapshot,
      snapshotHash:replacement.snapshotHash,summaryHash:replacement.summaryHash}:null};
  await sql`INSERT INTO public.broker_recovery_20261207(id,payload) VALUES('aqmar-v1',${JSON.stringify(payload)}::jsonb)`;
