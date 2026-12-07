@@ -1,0 +1,26 @@
+name: Verify one held Aqmar offer
+on:
+  push:
+    branches: ['repair/aqmar-20261207']
+permissions:
+  contents: read
+jobs:
+  verify-offer:
+    if: github.repository == 'SayedElsenosy/Cairo-Plaza-Broker-Automation' && github.ref == 'refs/heads/repair/aqmar-20261207' && vars.BROKER_CLOUD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 7
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --omit=dev
+      - run: npm ci --ignore-scripts --no-audit --omit=dev --prefix sender
+      - name: Verify live inventory and render the PDF without sending
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          OFFER_API_BASE_URL: ${{ vars.OFFER_API_BASE_URL }}
+          OFFER_API_TOKEN: ${{ secrets.OFFER_API_TOKEN }}
+        run: node sender/src/recover-aqmar.mjs
