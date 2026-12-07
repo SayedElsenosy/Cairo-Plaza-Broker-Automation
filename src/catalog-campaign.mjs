@@ -37,6 +37,10 @@ function verifyQuote(data,{date,projectId,code,floor,planId,snapshotHash}){
   !Array.isArray(offer.schedules)||offer.schedules.length!==1||digest(offer.schedules[0])!==digest(s.schedule)||
   Number(offer.unit.area.replace(/[,\s]/g,''))!==s.area||Number(offer.unit.price.replace(/[,\s]/g,''))!==Number(s.listPrice))
   throw Error('Saved campaign changed');
+ // Never send the generic PDF when the Studio requires Kawn's original layout.
+ const artwork=projectId==='kawn'?['Kawn',offer.kawnArtwork,['intro','clinic','end']]:projectId==='vida'?['Vida',offer.vidaArtwork,['intro','end']]:null;
+ if(artwork&&!artwork[2].every(key=>typeof artwork[1]?.[key]==='string'&&artwork[1][key].length>0))
+  throw Error(artwork[0]+' Studio PDF artwork missing');
  return q;
 }
 

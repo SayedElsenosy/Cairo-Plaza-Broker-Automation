@@ -46,8 +46,8 @@ export function createOfferClient({baseUrl,token,fetchImpl=fetch}){
      return {kind:kinds[r.type],amountMinor,dueDate:r.due};
     }).filter(r=>r.amountMinor>0);
     if(JSON.stringify(payments)!==JSON.stringify(c.snapshot.plan.payments))throw Error('PDF payments differ from verified preview');
-    const {createArabicOfferPdf}=await import('./vendor/offer-engine.mjs');
-    return {snapshotHash,contentType:'application/pdf',bytes:await createArabicOfferPdf(data.offer)};
+    if(data.offer.cairoPremium!==true)throw Error('Cairo Plaza Studio PDF template missing');
+    return {snapshotHash,contentType:'application/pdf',bytes:await renderCatalogPdf(data.offer)};
    }
    return {snapshotHash,contentType:r.headers.get('content-type')?.split(';')[0],bytes:new Uint8Array(await r.arrayBuffer())};}
  };

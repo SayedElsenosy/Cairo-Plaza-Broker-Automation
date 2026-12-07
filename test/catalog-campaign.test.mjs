@@ -12,7 +12,7 @@ function quote(p){
  const schedule={rows:[{type:'DOWN_PAYMENT',due:date,amount:'100000.00'},{type:'INSTALLMENT',due:'2027-01-07',amount:'900000.00'}]};
  const s={project:p.projectId,projectName:'VIDA',code:p.code,floor:p.floor,area:unit.area,date,listPrice:'1000000.00',totalPrice:'1000000.00',
   plan:{id:planId,name:'Verified',months:12,interval:3,downPayment:'100000.00'},schedule};
- return {offer:{project:'VIDA',unit:{code:p.code,floor:p.floor,area:String(unit.area),price:'1000000.00'},issuedAt:date,schedules:[schedule]},broker:{snapshot:s,snapshotHash:hash(s)}};
+ return {offer:{project:'VIDA',vidaArtwork:{intro:'intro',end:'end'},unit:{code:p.code,floor:p.floor,area:String(unit.area),price:'1000000.00'},issuedAt:date,schedules:[schedule]},broker:{snapshot:s,snapshotHash:hash(s)}};
 }
 const client={catalog:async()=>({date,project,planId,available:stock}),catalogQuote:async a=>quote(a)};
 test('rotate projects by last sent and smallest available within rotating floors',()=>{
@@ -33,4 +33,20 @@ test('prepare and restore the exact verified VIDA quote with no WhatsApp calls',
   const corrupt={...client,catalogQuote:async a=>{const q=quote(a);mutate(q);return q;}};
   await assert.rejects(restoreCatalog({client:corrupt,saved,today:date,render}),/Saved campaign changed/);
  }
+});
+test('Kawn fails closed if the Studio artwork is absent, both when preparing and restoring',async()=>{
+ const kawn={id:'kawn',name:'Kawn'};
+ const mock={catalog:async()=>({date,project:kawn,planId,available:stock}),
+  catalogQuote:async args=>{
+   const q=quote(args);
+   q.offer.project=kawn.name;q.broker.snapshot.projectName=kawn.name;
+   q.broker.snapshotHash=hash(q.broker.snapshot);
+   q.offer.kawnArtwork={intro:'intro',clinic:'clinic',end:'end'};
+   return q;
+  }};
+ const prepared=await prepareCatalog({client:mock,date,project:kawn,history:[],render});
+ const broken={...mock,catalogQuote:async args=>{const q=await mock.catalogQuote(args);delete q.offer.kawnArtwork.clinic;return q;}};
+ const never=()=>assert.fail('must not render a generic substitute');
+ await assert.rejects(prepareCatalog({client:broken,date,project:kawn,history:[],render:never}),/artwork missing/);
+ await assert.rejects(restoreCatalog({client:broken,saved:{...prepared,projectId:kawn.id,planId},today:date,render:never}),/artwork missing/);
 });
