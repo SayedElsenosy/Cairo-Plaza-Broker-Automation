@@ -2,7 +2,7 @@ import {activateNextScheduled} from '../../src/campaign-queue.mjs';
 import {randomBytes} from 'node:crypto';
 import {cairoDate,createOfferClient,prepareDaily,restoreCampaign} from '../../src/offer-client.mjs';
 import {readDispatchCampaign,sameDispatch} from '../../src/dispatch-campaign.mjs';
-import {formatWhatsAppPost} from '../../src/whatsapp-format.mjs';
+import {composeAutomaticCaption,deliveryCaption} from '../../src/broker-caption.mjs';
 import {allowed,cairoTime,gapMs} from './policy.mjs';
 
 export async function dueJob(sql,at=new Date(),{enqueue=true}={}){
@@ -68,7 +68,7 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
    if(commands.length){try{await wa.refreshGroups();await sql`UPDATE wa_commands SET done_at=now(),result='ok' WHERE id=${commands[0].id}`;}catch{await sql`UPDATE wa_commands SET done_at=now(),result='failed' WHERE id=${commands[0].id}`;}}
    if(!job)return;
    await sql`UPDATE wa_jobs SET status='preparing',updated_at=now() WHERE id=${job.id}`;
-   let reviewed;
+   let reviewed, outgoing;
    return await deliver({job,
     preflight:async()=>{
      await wa.assertGroup(job.jid);
@@ -76,7 +76,8 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
      reviewed=await readDispatchCampaign(date,sql);if(!reviewed)throw Error('Saved campaign identity mismatch');
      const content=await restore(client(),reviewed,date);
      if(content.post!==reviewed.post||content.code!==reviewed.code||content.floor!==reviewed.floor||content.snapshotHash!==reviewed.snapshotHash||content.summaryHash!==reviewed.summaryHash)throw Error('Saved campaign identity mismatch');
-     return content;
+     outgoing=reviewed.automatic?{...content,caption:composeAutomaticCaption(content.snapshot)}:content;
+     return outgoing;
     },
     reserve:()=>sql.transaction(async db=>{
      const [s]=await db`SELECT w.*,c.daily_time::text FROM wa_sender_settings w CROSS JOIN campaign_settings c WHERE w.id=1 AND c.id=1 FOR UPDATE OF w`;
@@ -89,7 +90,7 @@ export function createScheduler({sql,wa,env,now=()=>new Date(),random=Math.rando
      const [attempt]=await db`INSERT INTO wa_attempts(job_id,campaign_date,status,network_started,message_id) VALUES(${job.id},${date}::date,'sending',true,${messageId}) RETURNING id`;
      await db`UPDATE wa_jobs SET status='sending',message_id=${messageId},attempts=attempts+1,error=NULL,updated_at=now() WHERE id=${job.id}`;
      if(job.kind==='auto')await db`UPDATE wa_jobs SET campaign_queue_id=${reviewed.queueId}::bigint,campaign_version=${reviewed.queueVersion},
-      campaign_post=${reviewed.post},sent_text=${formatWhatsAppPost(reviewed.post)},campaign_unit_code=${reviewed.code},campaign_snapshot_hash=${reviewed.snapshotHash},campaign_summary_hash=${reviewed.summaryHash} WHERE id=${job.id}`;
+      campaign_post=${reviewed.post},sent_text=${deliveryCaption(outgoing)},campaign_unit_code=${reviewed.code},campaign_snapshot_hash=${reviewed.snapshotHash},campaign_summary_hash=${reviewed.summaryHash} WHERE id=${job.id}`;
      await db`UPDATE wa_link_state SET next_send_at=${new Date(now().getTime()+gap)} WHERE id=1`;
      return {...attempt,gap,messageId};
     }),
