@@ -1,0 +1,29 @@
+name: Verify WhatsApp connection without delivery
+on:
+  push:
+    branches: ['probe/wa-405-20261207']
+permissions:
+  contents: read
+concurrency:
+  group: broker-whatsapp-session
+  cancel-in-progress: false
+jobs:
+  probe:
+    if: github.repository == 'SayedElsenosy/Cairo-Plaza-Broker-Automation' && github.ref == 'refs/heads/probe/wa-405-20261207' && vars.BROKER_CLOUD_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --omit=dev
+      - run: npm ci --ignore-scripts --no-audit --omit=dev --prefix sender
+      - name: Open and close saved session, never send
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+          SENDER_SEND_ENABLED: 'false'
+        run: node sender/src/cloud.mjs --probe
