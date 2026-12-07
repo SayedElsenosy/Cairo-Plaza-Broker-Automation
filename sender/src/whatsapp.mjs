@@ -1,11 +1,12 @@
-import makeWASocket,{DisconnectReason,makeCacheableSignalKeyStore,Browsers} from '@whiskeysockets/baileys';
+import makeWASocket,{DisconnectReason,makeCacheableSignalKeyStore,Browsers,fetchLatestWaWebVersion} from '@whiskeysockets/baileys';
 import QRCode from 'qrcode';
 import pino from 'pino';
 import {useDbAuthState} from './auth-state.mjs';
 import {syncDirectory} from './group-directory.mjs';
 import {connectionGuard} from '../../src/connection-control.mjs';
+import {resolveWhatsAppVersion} from './wa-version.mjs';
 import {formatWhatsAppPost} from '../../src/whatsapp-format.mjs';
-export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syncGroups=true,allowQr=true,socketFactory=makeWASocket,authFactory=useDbAuthState}){
+export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syncGroups=true,allowQr=true,socketFactory=makeWASocket,authFactory=useDbAuthState,versionLookup=fetchLatestWaWebVersion}){
  const qrRefreshMs=20000;
  const logger=pino({level:'silent'});let sock,linked=false,stopped=false,retry=0,timer,auth,groupTimer,invalidSession=false,lastCloseCode;
  let events=Promise.resolve();
@@ -19,8 +20,8 @@ export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syn
   if(result.partial)console.error('group_sync_partial_directory_preserved');
   return groups.length;
  }
- const periodic=setInterval(()=>{if(linked&&!stopped)scheduleGroupRefresh();},45*60000);
- function scheduleGroupRefresh(){if(groupTimer||stopped)return;groupTimer=setTimeout(()=>{groupTimer=null;enqueue(async()=>{if(linked)try{await refreshGroups();}catch{console.error('group_sync_failed_will_retry');}});},3000);}
+ const periodic=setInterval(()=>{if(syncGroups&&linked&&!stopped)scheduleGroupRefresh();},45*60000);
+ function scheduleGroupRefresh(){if(!syncGroups||groupTimer||stopped)return;groupTimer=setTimeout(()=>{groupTimer=null;enqueue(async()=>{if(linked)try{await refreshGroups();}catch{console.error('group_sync_failed_will_retry');}});},3000);}
  async function assertGroup(jid){
   await connectionGuard(sql,generation);
   if(!linked||!sock)throw Error('whatsapp_disconnected');
@@ -34,8 +35,12 @@ export function createWhatsApp({sql,key,fatal,generation,allowDisabled=false,syn
   if(generation===undefined){const [r]=await sql`SELECT control_generation::text FROM wa_link_state WHERE id=1`;generation=r.control_generation;}
   await connectionGuard(sql,generation,{allowDisabled});
   linked=false;await publish('connecting');
+  const version=await resolveWhatsAppVersion(versionLookup);
+  if(stopped)return;
+  await connectionGuard(sql,generation,{allowDisabled});
   auth=await authFactory(sql,key,()=>fatal('session_write_failed'));
-  const current=socketFactory({auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),qrTimeout:qrRefreshMs,connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
+  if(stopped)return;
+  const current=socketFactory({version,auth:{creds:auth.state.creds,keys:makeCacheableSignalKeyStore(auth.state.keys,logger)},logger,browser:Browsers.ubuntu('Cairo Plaza'),qrTimeout:qrRefreshMs,connectTimeoutMs:30000,defaultQueryTimeoutMs:30000,markOnlineOnConnect:false,syncFullHistory:false,shouldSyncHistoryMessage:()=>false});
   sock=current;
   current.ev.on('creds.update',()=>{if(current===sock&&!stopped)enqueue(()=>auth.saveCreds());});
   for(const name of ['groups.upsert','groups.update','group-participants.update'])current.ev.on(name,()=>{if(current===sock)scheduleGroupRefresh();});

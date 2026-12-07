@@ -119,3 +119,18 @@ test('probe never sends, logs precise connection failure and retains session',as
   assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts`)[0].n,0);
  }finally{await f.pg.close();}
 });
+test('successful probe excludes sends, group sync and QR even when a job already exists',async()=>{
+ const f=await cloudFixture();try{
+  const [g]=await f.sql`INSERT INTO broker_groups(name,provider_group_id,permission_verified_at,enabled) VALUES('synthetic','123456@g.us',now(),true) RETURNING id`;
+  await f.sql`INSERT INTO wa_jobs(group_id,campaign_date,kind,jid) VALUES(${g.id},${cairoDate()},'auto','123456@g.us')`;
+  const makeWhatsApp=async options=>{
+   assert.equal(options.syncGroups,false);assert.equal(options.allowQr,false);
+   return {start:async()=>{},stop:async()=>{},isLinked:()=>true,
+    send:()=>assert.fail('probe tried to send'),refreshGroups:()=>assert.fail('probe tried to sync')};
+  };
+  assert.equal(await runCloud({db:f.db,env:{SENDER_SEND_ENABLED:'true'},mode:'probe',dryRun:false,makeWhatsApp}),'connected_probe');
+  const [job]=await f.sql`SELECT status FROM wa_jobs`;
+  assert.equal(job.status,'pending');
+  assert.equal((await f.sql`SELECT count(*)::int n FROM wa_attempts`)[0].n,0);
+ }finally{await f.pg.close();}
+});

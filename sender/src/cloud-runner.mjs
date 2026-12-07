@@ -73,7 +73,7 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
    await db.heartbeat();await guardConnection();await purgeQr(sql);
    await sql`UPDATE wa_link_state SET heartbeat_at=now() WHERE id=1`;
   }).catch(()=>{heartbeatFailed=true;wa?.stop().catch(()=>{});}),15000);
-  wa=await makeWhatsApp({generation:connection.control_generation,allowQr:mode==='link'});
+  wa=await makeWhatsApp({generation:connection.control_generation,allowQr:mode==='link',syncGroups:mode!=='probe'});
   await wa.start();
   await wait(wa,{timeoutMs:mode==='link'?240000:90000,signal,guard:guardConnection});
   if(signal?.aborted||heartbeatFailed)throw Error('worker_stopped');
