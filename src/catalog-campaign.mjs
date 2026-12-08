@@ -41,6 +41,12 @@ function verifyQuote(data,{date,projectId,code,floor,planId,snapshotHash}){
  const artwork=projectId==='kawn'?['Kawn',offer.kawnArtwork,['intro','clinic','end']]:projectId==='vida'?['Vida',offer.vidaArtwork,['intro','end']]:null;
  if(artwork&&!artwork[2].every(key=>typeof artwork[1]?.[key]==='string'&&artwork[1][key].length>0))
   throw Error(artwork[0]+' Studio PDF artwork missing');
+ if(projectId==='aqmar'||projectId==='nasa'){
+  const art=offer.brochureArtwork;
+  if(art?.project!==projectId||art.introPages!==(projectId==='aqmar'?7:4)||art.endPages!==1||
+   ![art.intro,art.end].every(part=>typeof part==='string'&&part.startsWith('JVBERi0')))
+   throw Error('Approved Studio brochure PDF missing');
+ }
  return q;
 }
 

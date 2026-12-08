@@ -1,4 +1,4 @@
-Source: SayedElsenosy/real-estate-offer-generator 176c98162453b6a476331b9627e0542019519b9c
+Source: SayedElsenosy/real-estate-offer-generator 48d053d905112d8e22c4a9d35f117c7c9b132271
 Rebuild with scripts/build-broker-node.mjs after reviewing source changes.
 
 pdf-lib 1.17.1 MIT
@@ -169,7 +169,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-tslib 1.14.1 0BSD
+tslib 2.9.1 0BSD
 Copyright (c) Microsoft Corporation.
 
 Permission to use, copy, modify, and/or distribute this software for any
