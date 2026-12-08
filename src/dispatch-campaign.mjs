@@ -1,3 +1,4 @@
+import {hasApprovedPdfTemplate} from './approved-pdf-templates.mjs';
 // A daily row alone is never authority to send: it must match the saved campaign.
 export async function readDispatchCampaign(date,sql){
  const [row]=await sql`SELECT c.id::text,c.campaign_date::text AS date,c.unit_code AS code,c.floor,
@@ -10,7 +11,7 @@ export async function readDispatchCampaign(date,sql){
  AND q.post=c.post AND q.unit_code=c.unit_code AND q.floor=c.floor AND q.payment_plan_id=c.payment_plan_id
  AND q.snapshot_hash=c.snapshot_hash AND q.summary_hash=c.summary_hash
  AND (q.start_date=c.campaign_date OR NOT EXISTS(SELECT 1 FROM campaign_queue today WHERE today.start_date=c.campaign_date AND today.status='scheduled' AND today.id<>q.id))`;
- return row||null;
+ return row&&hasApprovedPdfTemplate(row.projectId??'cairo-plaza')?row:null;
 }
 export function sameDispatch(a,b){
  return Boolean(a&&b&&a.queueId===b.queueId&&a.queueVersion===b.queueVersion&&Boolean(a.automatic)===Boolean(b.automatic)&&(a.projectId||'cairo-plaza')===(b.projectId||'cairo-plaza')&&a.post===b.post&&a.code===b.code&&a.floor===b.floor&&a.planId===b.planId&&a.snapshotHash===b.snapshotHash&&a.summaryHash===b.summaryHash);
