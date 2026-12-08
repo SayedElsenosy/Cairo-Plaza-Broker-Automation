@@ -6,7 +6,7 @@ import {prepareAutomaticDaily,saveAutomaticDaily} from '../src/automatic-daily.m
 
 test('only verified Studio project templates are allowed through dispatch', async()=>{
  for(const projectId of ['cairo-plaza','kawn','vida','aqmar','nasa','other']){
-  const approved=['cairo-plaza','kawn','vida'].includes(projectId);
+  const approved=['cairo-plaza','kawn','vida','aqmar','nasa'].includes(projectId);
   const row={projectId,automatic:true,queueId:'42'};
   assert.equal(hasApprovedPdfTemplate(projectId),approved);
   for(const automatic of [true,false]){
@@ -17,7 +17,7 @@ test('only verified Studio project templates are allowed through dispatch', asyn
 });
 test('daily rotation skips pending and unknown templates without contacting their catalog',async()=>{
  const sql=async (parts)=>parts.join("").includes('AS has_daily')?[{auto_enabled:true,has_daily:false}]:[];
- const client={projects:async()=>[{id:'aqmar'},{id:'nasa'},{id:'other'},{id:'cairo-plaza'}],
+ const client={projects:async()=>[{id:'other'},{id:'cairo-plaza'}],
   catalog:()=>assert.fail('unapproved template must not reach the catalog')};
  const campaign={code:'verified'};
  const result=await prepareAutomaticDaily({sql,client,date:'2026-12-08',multi:true,
@@ -26,6 +26,6 @@ test('daily rotation skips pending and unknown templates without contacting thei
 });
 test('save cannot create a daily live campaign with an unapproved template',async()=>{
  const c={code:'x',floor:'g',pdf:new Uint8Array(1),post:'text',summaryHash:'x',snapshotHash:'x',
-  snapshot:{project:'aqmar',code:'x',floor:'g',plan:{id:'p'}}};
+  snapshot:{project:'other',code:'x',floor:'g',plan:{id:'p'}}};
  await assert.rejects(saveAutomaticDaily(c,async()=>assert.fail('no write allowed')),/template not approved/);
 });

@@ -50,3 +50,12 @@ test('Kawn fails closed if the Studio artwork is absent, both when preparing and
  await assert.rejects(prepareCatalog({client:broken,date,project:kawn,history:[],render:never}),/artwork missing/);
  await assert.rejects(restoreCatalog({client:broken,saved:{...prepared,projectId:kawn.id,planId},today:date,render:never}),/artwork missing/);
 });
+for(const projectId of ['aqmar','nasa'])test(projectId+' requires its approved Studio brochure, never a generic file',async()=>{
+ const selected={id:projectId,name:'VIDA'},offer=async args=>quote(args);
+ const mock={catalog:async()=>({date,project:selected,planId,available:stock}),catalogQuote:offer};
+ const never=()=>assert.fail('generic rendering not allowed');
+ await assert.rejects(prepareCatalog({client:mock,date,project:selected,history:[],render:never}),/Studio brochure PDF missing/);
+ const withArtwork={...mock,catalogQuote:async args=>{const q=await offer(args);q.offer.brochureArtwork={project:projectId,intro:'JVBERi0abc',end:'JVBERi0abc',introPages:projectId==='nasa'?4:7,endPages:1};return q;}};
+ const prepared=await prepareCatalog({client:withArtwork,date,project:selected,history:[],render});
+ await assert.rejects(restoreCatalog({client:mock,saved:{...prepared,projectId,planId},today:date,render:never}),/Studio brochure PDF missing/);
+});
