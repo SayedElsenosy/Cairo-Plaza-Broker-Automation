@@ -1,3 +1,4 @@
+import {hasApprovedPdfTemplate} from './approved-pdf-templates.mjs';
 import {prepareCatalog,projectRotation,renderCatalogPdf} from './catalog-campaign.mjs';
 import {readDispatchCampaign} from './dispatch-campaign.mjs';
 import {prepareDaily} from './offer-client.mjs';
@@ -26,6 +27,7 @@ export async function previouslyOffered(date,sql){
 export async function saveAutomaticDaily(c,sql){
  if(!c?.pdf||!c.post||!c.snapshotHash||!c.summaryHash||!c.snapshot?.plan?.id||c.snapshot.code!==c.code||c.snapshot.floor!==c.floor)
   throw Error('Verified campaign required');
+ if(!hasApprovedPdfTemplate(c.snapshot.project??'cairo-plaza'))throw Error('Studio PDF template not approved');
  try{
   const [row]=await sql`WITH queued AS (
    INSERT INTO campaign_queue(name,start_date,status,version,unit_code,floor,payment_plan_id,snapshot,
@@ -58,7 +60,7 @@ export async function prepareAutomaticDaily({sql,client,date,prepare=prepareDail
  const exclude=await previouslyOffered(date,sql);
  if(multi){
   let projects;
-  try{projects=projectRotation(await client.projects(date),exclude);}
+  try{projects=projectRotation((await client.projects(date)).filter(p=>hasApprovedPdfTemplate(p.id)),exclude);}
   catch{return {status:'retry'};}
   let failed=false;
   for(const project of projects){
