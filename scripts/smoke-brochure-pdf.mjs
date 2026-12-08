@@ -1,10 +1,18 @@
 import {createOfferClient,cairoDate} from '../src/offer-client.mjs';
 import {prepareCatalog,renderCatalogPdf} from '../src/catalog-campaign.mjs';
 async function check(){
- const client=createOfferClient({baseUrl:process.env.OFFER_API_BASE_URL,token:process.env.OFFER_API_TOKEN});
+ const client=createOfferClient({baseUrl:process.env.OFFER_API_BASE_URL,token:process.env.OFFER_API_TOKEN,fetchImpl:async (url,opts)=>{
+  const r=await fetch(url,opts);
+  if(!r.ok){const body=await r.clone().json().catch(()=>null);const err=String(body?.error??'');
+   const allowed=/^(?:Original offer brochure (?:unavailable|is too large|did not pass integrity checks|is not configured)|fetch failed|Network connection lost\.|Failed to fetch|Invalid URL string|The operation was aborted(?: due to timeout)?\.?|Offer changed or unavailable|Unit does not exist in the live inventory|Invalid payment plan|Invalid broker scope|Project inventory is not connected|Unauthorized|Broker offer unavailable|Brochure version mismatch|Too many subrequests[^\r\n]*)$/i;
+   console.error(url.pathname,r.status,allowed.test(err)?err:'not classified',Number.isInteger(body?.error_code)?body.error_code:'');
+  }
+  return r;
+ }});
  const date=cairoDate();
  const all=await client.projects(date);
  for(const projectId of ['aqmar','nasa']){
+  console.log('Checking',projectId);
   const project=all.find(p=>p.id===projectId);if(!project)throw Error(projectId+' catalog not present');
   const c=await prepareCatalog({client,date,project,history:[],render:renderCatalogPdf});
   if(!c?.pdf)throw Error(projectId+' has no verified live unit');
