@@ -14,6 +14,7 @@ export async function dueJob(sql,at=new Date(),{enqueue=true}={}){
  CROSS JOIN wa_sender_settings w CROSS JOIN campaign_settings c
  WHERE w.id=1 AND c.id=1 AND w.auto_enabled AND g.enabled AND g.permission_verified_at IS NOT NULL
  AND NOT s.paused AND c.daily_time<=${clock}::time
+ AND NOT EXISTS(SELECT 1 FROM campaign_recovery_requests recovery WHERE recovery.campaign_date=${date}::date AND recovery.state='applied')
  AND EXISTS(SELECT 1 FROM campaigns c JOIN campaign_queue q ON q.id=c.queue_id WHERE c.campaign_date=${date}::date AND c.status IN ('prepared','approved') AND q.status='activated' AND q.activated_date=c.campaign_date AND q.version=c.queue_version AND q.post=c.post AND q.unit_code=c.unit_code AND q.floor=c.floor AND q.payment_plan_id=c.payment_plan_id AND q.snapshot_hash=c.snapshot_hash AND q.summary_hash=c.summary_hash)
  ON CONFLICT(group_id,campaign_date) WHERE kind='auto' DO NOTHING`;
  const [job]=await sql`SELECT j.*,j.campaign_date::text FROM wa_jobs j
@@ -26,6 +27,7 @@ export async function dueJob(sql,at=new Date(),{enqueue=true}={}){
  AND g.enabled AND g.provider_group_id=j.jid AND g.permission_verified_at IS NOT NULL
  AND (SELECT count(*) FROM wa_attempts WHERE campaign_date=${date}::date AND network_started)<w.daily_limit
  AND ((j.kind='test' AND w.manual_enabled) OR (j.kind='auto' AND w.auto_enabled AND s.paused=false
+ AND NOT EXISTS(SELECT 1 FROM campaign_recovery_requests recovery WHERE recovery.campaign_date=j.campaign_date AND recovery.state='applied' AND NOT (j.id=ANY(recovery.target_job_ids)))
  AND c.daily_time<=${clock}::time AND EXISTS(SELECT 1 FROM campaigns c JOIN campaign_queue q ON q.id=c.queue_id WHERE c.campaign_date=${date}::date AND c.status IN ('prepared','approved') AND q.status='activated' AND q.activated_date=c.campaign_date AND q.version=c.queue_version AND q.post=c.post AND q.unit_code=c.unit_code AND q.floor=c.floor AND q.payment_plan_id=c.payment_plan_id AND q.snapshot_hash=c.snapshot_hash AND q.summary_hash=c.summary_hash)))
  ORDER BY j.retry_at,j.id LIMIT 1`;
  return job;

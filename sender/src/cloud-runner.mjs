@@ -3,6 +3,7 @@ import {cairoDate,createOfferClient} from '../../src/offer-client.mjs';
 import {activateNextScheduled} from '../../src/campaign-queue.mjs';
 import {connectionGuard} from '../../src/connection-control.mjs';
 import {runConnectionCommand} from './connection-commands.mjs';
+import {recoverApprovedCampaign} from './campaign-recovery.mjs';
 import {workerError} from '../../src/worker-errors.mjs';
 
 export function directDatabaseUrl(value){
@@ -46,6 +47,7 @@ export async function runCloud({db,env,mode='send',dryRun=true,makeWhatsApp,sign
    if(!dryRun){
     await createScheduler({sql,wa:{},env,prepareEnabled:false}).initialize();
     if(env.SENDER_SEND_ENABLED==='true'){
+     await recoverApprovedCampaign({sql,clientFactory:()=>createOfferClient({baseUrl:env.OFFER_API_BASE_URL,token:env.OFFER_API_TOKEN})});
      // Construct the offer client only if a saved campaign actually needs activation.
      const [q]=await sql`SELECT 1 FROM campaign_queue q CROSS JOIN wa_sender_settings w WHERE w.id=1 AND w.auto_enabled AND q.status='scheduled' AND q.start_date=${cairoDate()}::date LIMIT 1`;
      if(q)await activateNextScheduled({sql,client:createOfferClient({baseUrl:env.OFFER_API_BASE_URL,token:env.OFFER_API_TOKEN})});

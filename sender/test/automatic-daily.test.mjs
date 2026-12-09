@@ -19,7 +19,7 @@ test('scheduled entry point creates one verified campaign, excludes old sends an
  const pg=new PGlite();
  try{
   await pg.exec('CREATE ROLE broker_local_sender; CREATE ROLE broker_runtime;');
-  for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety','014_connection_controls','016_campaign_dispatch_identity','018_whatsapp_sent_text'])
+  for(const name of ['001_initial','004_payment_plan','006_campaign_identity','007_group_schedule_drafts','008_local_sender','009_copy_engine','010_cloudflare_copy_engine','011_campaign_queue','012_cloud_sender','013_sender_safety','014_connection_controls','016_campaign_dispatch_identity','018_whatsapp_sent_text','019_campaign_recovery'])
    await pg.exec(await readFile(new URL('../../db/'+name+'.sql',import.meta.url),'utf8'));
   const sql=(strings,...values)=>pg.query(strings.reduce((q,s,i)=>q+(i?'$'+i:'')+s,''),values).then(r=>r.rows);
   await sql`UPDATE campaign_settings SET generation_enabled=true,daily_time='23:00'`;
