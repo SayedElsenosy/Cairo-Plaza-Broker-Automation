@@ -1,12 +1,6 @@
 name: Prepare daily campaign
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/prepare-daily.yml'
   workflow_dispatch:
-  schedule:
-    - cron: '7 * * * *'
 permissions:
   id-token: write
 concurrency:
